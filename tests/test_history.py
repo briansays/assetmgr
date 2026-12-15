@@ -1,0 +1,152 @@
+"""Change history for each item (headless Qt)."""
+
+import os
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+import pytest
+
+from PySide6.QtCore import QSettings
+from PySide6.QtWidgets import QApplication, QMessageBox
+
+from assetmgr.model import Attachment, ColumnDef, ColumnType, Database
+from assetmgr.ui.detail_panel import describe_change
+from assetmgr.ui.main_window import MainWindow
+
+
+@pytest.fixture(scope="module")
+def app(tmp_path_factory):
+    QSettings.setDefaultFormat(QSettings.Format.IniFormat)
+    QSettings.setPath(QSettings.Format.IniFormat, QSettings.Scope.UserScope,
+                      str(tmp_path_factory.mktemp("hist-settings")))
+    a = QApplication.instance() or QApplication([])
+    a.setOrganizationName("AssetMgrTest")
+    a.setApplicationName("AssetMgrTest")
+    return a
+
+
+@pytest.fixture
+def win(app, monkeypatch):
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.StandardButton.Yes)
+    db = Database()
+    rack = db.add_item(values={"description": "Rack"}).uid
+    db.add_item(rack, values={"description": "node", "vendor": "HPE"})
+    db.add_item(values={"description": "Shelf"})
+    w = MainWindow()
+    w.theme.apply_settings(w.theme.settings.copy(history_name="Dana"))
+    w.model.set_database(db)
+    w.view.expandAll()
+    yield w
+    w.theme.apply_settings(w.theme.settings.copy(history_name=""))
+    w.setWindowModified(False)
+    w.close()
+
+
+def uid(w, name):
+    return next(u for u, it in w.model.db.items.items() if it.values.get("description") == name)
+
+
+def history(w, name):
+    return w.model.db.items[uid(w, name)].history
+
+
+def test_each_kind_of_change_is_recorded(win):
+    w, m = win, win.model
+    node, shelf = uid(w, "node"), uid(w, "Shelf")
+    w._do("v", lambda: m.set_value(node, "vendor", "Dell"))
+    w._do("mv", lambda: m.move_item(node, shelf, 0))
+    w._do("hide", lambda: m.set_hidden([node], True))
+    w._do("unhide", lambda: m.set_hidden([node], False))
+    w._do("att", lambda: m.add_attachment(node, Attachment("cfg", b"x")))
+    w._do("ren", lambda: m.rename_attachment(node, 0, "cfg.txt"))
+    w._do("upd", lambda: m.replace_attachment(node, 0, Attachment("cfg.txt", b"y")))
+    w._do("rm", lambda: m.remove_attachment(node, 0))
+    h = history(w, "node")
+    assert [e["what"] for e in h] == ["edit", "move", "hide", "unhide", "attach", "rename",
+                                      "update", "detach"]
+    assert all(e["by"] == "Dana" and len(e["at"]) == 19 for e in h)
+    assert h[0] == {**h[0], "field": "vendor", "old": "HPE", "new": "Dell"}
+    db = m.db
+    words = [describe_change(db, e) for e in h]
+    assert words[0] == "Vendor: “HPE” → “Dell”"
+    assert words[1] == "Moved from Rack to Shelf"
+    assert words[4:] == ["Attached “cfg”", "Renamed attachment “cfg” to “cfg.txt”",
+                         "Updated attachment “cfg.txt”", "Removed attachment “cfg.txt”"]
+
+
+def test_new_and_duplicated_items_start_their_own_history(win):
+    w = win
+    w._select(w.model.index_for(uid(w, "node")))
+    w.add_item()
+    new = w._current_uid()
+    assert [e["what"] for e in w.model.db.items[new].history] == ["create"]
+    w._select(w.model.index_for(uid(w, "Rack")))
+    w.duplicate_item()
+    copy_uid = w._current_uid()
+    h = w.model.db.items[copy_uid].history
+    assert len(h) == 1 and h[0]["source"] == uid(w, "Rack")
+    assert describe_change(w.model.db, h[0]) == "Created as a copy of Rack"
+    # The copy's sub-items do not copy the originals' history.
+    node_copy = w.model.db.children(copy_uid)[0]
+    assert w.model.db.items[node_copy].history == []
+
+
+def test_undo_removes_entries_and_redo_restores_them(win):
+    w, m = win, win.model
+    node = uid(w, "node")
+    w._do("v", lambda: m.set_value(node, "vendor", "Dell"))
+    assert len(m.db.items[node].history) == 1
+    w.undo_stack.undo()
+    assert m.db.items[node].history == []
+    w.undo_stack.redo()
+    assert m.db.items[node].history[0]["new"] == "Dell"
+
+
+def test_delete_and_undo_keeps_the_history(win):
+    w, m = win, win.model
+    node = uid(w, "node")
+    w._do("v", lambda: m.set_value(node, "vendor", "Dell"))
+    w._select(m.index_for(node))
+    w.delete_items()
+    assert node not in m.db.items
+    w.undo_stack.undo()
+    assert [e["what"] for e in m.db.items[node].history] == ["edit"]
+
+
+def test_history_is_saved_and_loaded(win, tmp_path):
+    w, m = win, win.model
+    node = uid(w, "node")
+    w._do("v", lambda: m.set_value(node, "vendor", "Dell"))
+    m.db.save(tmp_path / "h.amdb")
+    loaded = Database.load(tmp_path / "h.amdb")
+    assert loaded.items[node].history == m.db.items[node].history
+    assert "history" not in [k for it in loaded.to_dict()["items"]
+                             if it["uid"] == uid(w, "Shelf") for k in it]  # none: not written
+
+
+def test_detail_panel_shows_newest_first(win):
+    w, m = win, win.model
+    node = uid(w, "node")
+    m.db.add_column(ColumnDef("cost", "Cost", ColumnType.NUMBER))
+    m.columns_changed()
+    w._select(m.index_for(node))
+    w._do("a", lambda: m.set_value(node, "cost", 5))
+    w._do("b", lambda: m.set_value(node, "cost", 7))
+    tree = w.details.history
+    assert tree.topLevelItemCount() == 2
+    assert tree.topLevelItem(0).text(2) == "Cost: “5” → “7”"
+    assert tree.topLevelItem(0).text(1) == "Dana"
+    assert w.details.history_box.title() == "History (2)"
+    w.undo_stack.undo()
+    assert tree.topLevelItemCount() == 1   # follows undo at once
+    w._select_many([node, uid(w, "Shelf")])
+    assert not w.details.history_box.isVisibleTo(w.details)
+
+
+def test_login_name_is_used_without_a_preference(win):
+    w, m = win, win.model
+    w.theme.apply_settings(w.theme.settings.copy(history_name=""))
+    from assetmgr.ui.tree_model import _login_name
+    node = uid(w, "node")
+    w._do("v", lambda: m.set_value(node, "vendor", "Dell"))
+    assert m.db.items[node].history[-1]["by"] == _login_name()

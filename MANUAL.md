@@ -34,6 +34,18 @@ This manual describes how to use AssetMgr and how it works. [README.md](README.m
   - The status bar shows the counts. The *Expiring only* toggle shows only those items.
 - **Search:** search looks in all columns. All items above a matching item in the tree stay visible.
 
+### Find duplicates
+
+Asset → Find Duplicates… (⇧⌘F) finds items that have the same values, for example the same serial number.
+
+- Select the columns to compare. At the start, AssetMgr selects Serial Number. Items are duplicates when they have the same value in all the selected columns.
+- Case and extra spaces do not count. An empty value never matches.
+- The results show one group for each shared value. Each row shows the item, its UID, its position in the tree and its number of sub-items.
+- To show an item in the table, double-click it. The dialog stays open while you work.
+- Check the items to remove. **Check All but the First** keeps the first item of each group and checks the others.
+- **Remove Checked…** asks before it removes anything. It also tells you how many sub-items the checked items contain, because AssetMgr removes them too. The removal is one undo step.
+- The results refresh when the data changes.
+
 ### Autocomplete
 
 When you type in a text cell, AssetMgr suggests values that the same column already contains. This works in the table and in the detail panel.
@@ -144,6 +156,34 @@ The import works as follows:
 - You can import the items inside the selected item.
 - You can undo the full import in one step.
 
+### Copy and paste
+
+The copy and paste commands are in the Asset menu and the table's right-click menu. Their keys work while the table has the focus. In the search box and the detail panel, the keys copy and paste text as usual.
+
+| Command | Key | What it does |
+|---|---|---|
+| Copy | Ctrl+C | Copies the current cell. If you selected more than one row, it copies the cells of the current column in all the selected rows. |
+| Copy Rows | Ctrl+Alt+C | Copies the selected rows, with all the visible columns and a header row. Paste the result into a spreadsheet. |
+| Paste | Ctrl+V | Pastes into the current cell. See the rules below. |
+| Paste as New Items | Ctrl+Shift+V | Adds one new item for each pasted line, after the current item. |
+
+Paste uses these rules:
+
+- One value: AssetMgr puts the value in the current column of all the selected rows. If the current row is not selected, only the current cell changes.
+- More than one value: AssetMgr fills the cells down from the current row and to the right from the current column. It uses the order of the rows and columns in the table.
+- If the pasted text starts with a header row from Copy Rows, AssetMgr skips the header row.
+- If a value does not fit its column (for example "next week" in a Date column), AssetMgr leaves that cell unchanged. The status bar shows how many values it left out.
+- If there are more lines than rows below the current row, the status bar tells you. Use Paste as New Items to add rows.
+- A paste is one undo step. AssetMgr never pastes into the UID column.
+
+Paste as New Items uses these rules:
+
+- If the first line names columns (for example "Description", "Vendor"), AssetMgr uses it to find the column for each cell.
+- Without a header line, the cells go into the columns in the order that the table shows them.
+- The new items get new UIDs. The paste is one undo step, and AssetMgr selects the new items.
+
+Copy and paste use tab-separated text, so they work with Excel, Google Sheets and Numbers. Numbers keep all their digits. AssetMgr accepts thousands separators such as "1,200.50". Dates must use the ISO format `YYYY-MM-DD`.
+
 ### Undo and redo
 
 Undo and redo are in the Asset menu and the toolbar. The keys are ⌘Z and ⇧⌘Z on macOS, and Ctrl+Z and Ctrl+Y on Windows and Linux. Undo covers every change to the database:
@@ -160,6 +200,26 @@ Details:
 - AssetMgr keeps the history for the current session only, up to 500 steps. It clears the history when you open or create a database.
 - AssetMgr saves changes to column widths, but you cannot undo them.
 - AssetMgr never uses a UID again, even after you undo an add.
+
+### Change history
+
+AssetMgr records each change to an item in the item's history. The detail panel shows the history of the selected item, newest first, with the time, the name of the person, and the change.
+
+AssetMgr records these changes:
+
+- a field edit, with the old and the new value, for example "Vendor: “HPE” → “Dell”"
+- the creation of an item, including items from a paste, an import or Duplicate ("Created as a copy of …")
+- a move to a different parent
+- hide and unhide
+- attachment changes: attach, link, remove, rename, update and embed
+
+Other details:
+
+- The name is your login name. To use a different name, set *Name in change history* in Preferences → General.
+- When you undo a change, AssetMgr also removes its history entry. When you redo the change, the entry comes back.
+- AssetMgr saves the history in the `.amdb` file, with each item. A duplicate starts with its own history. It does not copy the history of the original.
+- When you delete an item, its history goes with it. If you undo the delete, the history comes back.
+- AssetMgr does not record column changes, such as a new column or a removed column.
 
 ### Drag and drop
 
@@ -202,7 +262,11 @@ Select one or more rows, then select Asset → Hide. Hide is also in the toolbar
   - *Font:* the system font or any installed font, and a size from 7 to 32 pt. A preview shows the result immediately.
     - Toolbar icons and column widths change size with the font.
     - AssetMgr saves column widths at the default font size. Thus a font change does not change the database.
-  - *General:* open the last database at startup, the number of days that counts as "expiring soon" (default 30), and the autocomplete settings.
+  - *General:*
+    - open the last database at startup
+    - the number of days that counts as "expiring soon" (default 30)
+    - the autocomplete settings
+    - the name in the change history
   - *Restore Defaults* resets all preferences.
 - **Icons:** the icons come from [Lucide](https://lucide.dev). The ISC license permits any use.
   - The SVG files and the license file are in `assetmgr/resources/icons/`.
@@ -232,6 +296,9 @@ Select one or more rows, then select Asset → Hide. Hide is also in the toolbar
 | Import from CSV/Excel | Ctrl+Shift+O |
 | Hide / unhide selected | Ctrl+Shift+H / Ctrl+Shift+U |
 | Show hidden items | Ctrl+Shift+I |
+| Copy / copy rows | Ctrl+C / Ctrl+Alt+C |
+| Paste / paste as new items | Ctrl+V / Ctrl+Shift+V |
+| Find duplicates | Ctrl+Shift+F |
 
 On macOS, Ctrl means ⌘.
 
@@ -331,13 +398,16 @@ A database is one JSON file (`.amdb`). It contains the column definitions and a 
     {"uid": "AM-00002", "parent": "AM-00001", "values": {"description": "Compute Node 01"}},
     {"uid": "AM-00003", "parent": "AM-00001", "values": {"description": "Old switch"}, "hidden": true,
      "attachments": [{"name": "startup-config", "added": "2026-12-14T21:00:00", "size": 107,
-                      "sha256": "…", "data": "<base64>"}]}
+                      "sha256": "…", "data": "<base64>"}],
+     "history": [{"at": "2026-12-14T21:05:00", "by": "brian", "what": "edit",
+                  "field": "status", "old": "Active", "new": "Retired"}]}
   ]
 }
 ```
 
 - The keys in `values` are column keys.
 - Dates use the ISO format `YYYY-MM-DD`.
+- `history` is optional. Its entries are in time order, oldest first.
 - A save is atomic. AssetMgr writes a temporary file, then renames it.
 
 ## Layout
@@ -346,6 +416,7 @@ A database is one JSON file (`.amdb`). It contains the column definitions and a 
 assetmgr/model.py             Database, Item, ColumnDef, load/save, expiry (no Qt)
 assetmgr/exporters.py         CSV / Excel export
 assetmgr/importers.py         CSV / Excel import: read, map columns, plan, apply (no Qt)
+assetmgr/clipboard.py         copy and paste text: tab-separated cells, header detection (no Qt)
 assetmgr/ui/tree_model.py     QAbstractItemModel + search/expiry filter proxy
 assetmgr/ui/tree_view.py      tree view with drag-and-drop reorder/nest
 assetmgr/ui/undo.py           undo/redo: records the primitive steps of each action
@@ -355,6 +426,7 @@ assetmgr/ui/main_window.py    main window: menus, toolbar, actions
 assetmgr/ui/autocomplete.py   column-value suggestions for editors
 assetmgr/ui/detail_panel.py   details dock: fields, multi-item edit, notes, attachments
 assetmgr/ui/import_dialog.py  column mapping and preview for imports
+assetmgr/ui/duplicates_dialog.py  Find Duplicates dialog
 assetmgr/ui/theme.py          palettes, fonts, accent/expiry colors, themed SVG icons
 assetmgr/ui/settings.py       AppSettings: user preferences saved with QSettings
 assetmgr/ui/preferences.py    Preferences window
@@ -367,6 +439,6 @@ packaging/linux/              install.sh and icon for the Linux menu
 
 ## Next ideas
 
-- Copy and paste cells between rows, and to and from a spreadsheet.
-- Show a history of changes for each item: who changed what, and when.
-- Find and remove duplicate items, for example items with the same serial number.
+- Filter the change history by person or by date, and export it.
+- Print a label with a QR code for an item, so a scan opens its record.
+- Merge two duplicate items into one, instead of removing one of them.

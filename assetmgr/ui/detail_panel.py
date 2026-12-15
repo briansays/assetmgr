@@ -38,6 +38,8 @@ from PySide6.QtWidgets import (
     QScrollArea,
     QStackedWidget,
     QToolButton,
+    QTreeWidget,
+    QTreeWidgetItem,
     QVBoxLayout,
     QWidget,
 )
@@ -77,6 +79,53 @@ class _NotesEdit(QPlainTextEdit):
             self.committed.emit()
             return
         super().keyPressEvent(e)
+
+
+def _short(col: ColumnDef | None, value: Any) -> str:
+    if value is None or value == "":
+        return "(empty)"
+    text = col.format(value) if col else str(value)
+    first = text.split("\n", 1)[0]
+    if len(first) > 60:
+        first = first[:57] + "…"
+    elif first != text:
+        first += " …"
+    return f"“{first}”"
+
+
+def describe_change(db, e: dict[str, Any]) -> str:
+    """One history entry in words, e.g. 'Vendor: “HPE” → “Dell”'."""
+    what = e.get("what")
+
+    def name_of(uid: str | None) -> str:
+        if uid is None:
+            return "the top level"
+        it = db.items.get(uid)
+        return (it.values.get("description") or uid) if it else f"{uid} (deleted)"
+
+    if what == "edit":
+        col = db.column(e.get("field", ""))
+        label = col.label if col else f"{e.get('field')} (removed column)"
+        return f"{label}: {_short(col, e.get('old'))} → {_short(col, e.get('new'))}"
+    if what == "create":
+        src = e.get("source")
+        return f"Created as a copy of {name_of(src)}" if src else "Created"
+    if what == "move":
+        if e.get("from_parent") == e.get("to_parent"):
+            return "Moved to a new position in the same parent"
+        return f"Moved from {name_of(e.get('from_parent'))} to {name_of(e.get('to_parent'))}"
+    simple = {"hide": "Hidden", "unhide": "Unhidden"}
+    if what in simple:
+        return simple[what]
+    name = f"“{e.get('name', '')}”"
+    files = {"attach": f"Attached {name}", "link": f"Linked {name}",
+             "detach": f"Removed attachment {name}", "update": f"Updated attachment {name}",
+             "embed": f"Embedded a copy of {name}"}
+    if what in files:
+        return files[what]
+    if what == "rename":
+        return f"Renamed attachment “{e.get('old')}” to “{e.get('new')}”"
+    return str(what)
 
 
 class OpenedCopies(QObject):
@@ -282,6 +331,17 @@ class DetailPanel(QWidget):
         al.addWidget(self.att_hint)
         al.addWidget(self.preview)
 
+        self.history_box = QGroupBox("History")
+        self.history = QTreeWidget()
+        self.history.setHeaderLabels(["When", "Who", "Change"])
+        self.history.setRootIsDecorated(False)
+        self.history.setAlternatingRowColors(True)
+        self.history.setUniformRowHeights(True)
+        self.history.setMinimumHeight(150)
+        self.history.setWordWrap(False)
+        hl = QVBoxLayout(self.history_box)
+        hl.addWidget(self.history)
+
         inner = QWidget()
         lay = QVBoxLayout(inner)
         lay.addWidget(self.title)
@@ -290,6 +350,7 @@ class DetailPanel(QWidget):
         lay.addWidget(self.form_box)
         lay.addWidget(self.notes_box)
         lay.addWidget(self.att_box)
+        lay.addWidget(self.history_box)
         lay.addStretch(1)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
@@ -309,6 +370,8 @@ class DetailPanel(QWidget):
         model.modelReset.connect(self._rebuild_fields)
         model.rowsRemoved.connect(lambda *_: self._check_exists())
         model.databaseReplaced.connect(self._database_replaced)
+        model.historyChanged.connect(
+            lambda uid: self._load_history() if uid == self.uid else None)
         self.opened = OpenedCopies(self)
         self.opened.saved.connect(self._copy_saved)
         self._rebuild_fields()
@@ -488,8 +551,10 @@ class DetailPanel(QWidget):
         finally:
             self._loading = False
         self.att_box.setVisible(len(items) == 1)
+        self.history_box.setVisible(len(items) == 1)
         if len(items) == 1:
             self._load_attachments()
+            self._load_history()
 
     def _load_header(self, item) -> None:
         db = self.model.db
@@ -570,6 +635,33 @@ class DetailPanel(QWidget):
             w.setText(text)
             w.setPlaceholderText(MIXED_HINT if mixed else "")
         self._shown[key] = text
+
+    # --------------------------------------------------------------- history
+    HISTORY_SHOWN = 500
+
+    def _load_history(self) -> None:
+        self.history.clear()
+        item = self.model.db.items.get(self.uid) if self.uid else None
+        if item is None:
+            return
+        entries = list(reversed(item.history))  # newest first
+        for e in entries[:self.HISTORY_SHOWN]:
+            when = str(e.get("at", "")).replace("T", " ")[:16]
+            text = describe_change(self.model.db, e)
+            row = QTreeWidgetItem([when, str(e.get("by", "")), text])
+            row.setToolTip(2, text)
+            row.setToolTip(0, str(e.get("at", "")))
+            self.history.addTopLevelItem(row)
+        n = len(entries)
+        if n > self.HISTORY_SHOWN:
+            self.history.addTopLevelItem(QTreeWidgetItem(
+                ["", "", f"… {n - self.HISTORY_SHOWN} older changes not shown"]))
+        self.history_box.setTitle(f"History ({n})" if n else "History")
+        if not n:
+            self.history.addTopLevelItem(QTreeWidgetItem(
+                ["", "", "No changes recorded yet."]))
+        for c in (0, 1):
+            self.history.resizeColumnToContents(c)
 
     # ----------------------------------------------------------- attachments
     def _attachments(self) -> list[Attachment]:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import getpass
 import datetime as dt
 from typing import Any, Callable
 
@@ -50,6 +51,13 @@ _TYPE_ICONS = {
 _Index = QModelIndex | QPersistentModelIndex
 
 
+def _login_name() -> str:
+    try:
+        return getpass.getuser()
+    except Exception:  # noqa: BLE001 - no login name in some environments
+        return ""
+
+
 class AssetTreeModel(QAbstractItemModel):
     """Tree model over a Database.  Only visible columns are exposed."""
 
@@ -57,6 +65,7 @@ class AssetTreeModel(QAbstractItemModel):
     historyApplied = Signal(list)  # after undo/redo: UIDs of the affected items
     databaseReplaced = Signal()
     attachmentsChanged = Signal(str)  # uid
+    historyChanged = Signal(str)  # uid
 
     def __init__(self, db: Database, parent=None) -> None:
         super().__init__(parent)
@@ -67,6 +76,7 @@ class AssetTreeModel(QAbstractItemModel):
         self._id_to_uid: dict[int, str] = {}
         self._next_id = 0
         self.undo_stack = None  # set by the owner; cell edits are pushed onto it
+        self.author = ""  # name in the change history; "" = the login name
         self._log: list | None = None
         self._replaying = False
 
@@ -283,6 +293,7 @@ class AssetTreeModel(QAbstractItemModel):
         new = self._db.items[uid].values.get(key)
         if new != old:
             self._record(("value", uid, key, old, new))
+            self._note(uid, "edit", field=key, old=old, new=new)
 
     def add_item(self, parent_uid: str | None, row: int | None = None,
                  values: dict[str, Any] | None = None, uid: str | None = None) -> QModelIndex:
@@ -293,6 +304,7 @@ class AssetTreeModel(QAbstractItemModel):
         self.endInsertRows()
         self._refresh_parent(parent_uid)
         self._record(("insert", self._subtree_records(item.uid), parent_uid, row))
+        self._note(item.uid, "create")
         return self.index_for(item.uid)
 
     def remove_item(self, uid: str) -> None:
@@ -310,6 +322,7 @@ class AssetTreeModel(QAbstractItemModel):
         self.endInsertRows()
         self._refresh_parent(parent_uid)
         self._record(("insert", self._subtree_records(new.uid), parent_uid, row))
+        self._note(new.uid, "create", source=uid)
         return self.index_for(new.uid)
 
     def move_item(self, uid: str, new_parent: str | None, new_row: int) -> bool:
@@ -319,6 +332,7 @@ class AssetTreeModel(QAbstractItemModel):
         if not self._move(uid, new_parent, new_row):
             return False
         self._record(("move", uid, old_parent, old_row, new_parent, self._db.row_of(uid)))
+        self._note(uid, "move", from_parent=old_parent, to_parent=new_parent)
         return True
 
     def set_hidden(self, uids: list[str], hidden: bool) -> int:
@@ -328,6 +342,7 @@ class AssetTreeModel(QAbstractItemModel):
             if self._db.items[uid].hidden != hidden:
                 self._set_hidden_flag(uid, hidden)
                 self._record(("hidden", uid, not hidden, hidden))
+                self._note(uid, "hide" if hidden else "unhide")
                 n += 1
         return n
 
@@ -335,12 +350,14 @@ class AssetTreeModel(QAbstractItemModel):
         index = len(self._db.items[uid].attachments)
         self._attach(uid, index, att)
         self._record(("attach", uid, index, copy.deepcopy(att)))
+        self._note(uid, "link" if att.is_link else "attach", name=att.name)
         return index
 
     def remove_attachment(self, uid: str, index: int) -> None:
         att = self._db.items[uid].attachments[index]
         self._detach(uid, index)
         self._record(("detach", uid, index, copy.deepcopy(att)))
+        self._note(uid, "detach", name=att.name)
 
     def replace_attachment(self, uid: str, index: int, att: Attachment) -> None:
         """Swap attachment ``index`` for ``att`` (new content, or embed a linked file)."""
@@ -349,12 +366,14 @@ class AssetTreeModel(QAbstractItemModel):
         self._record(("detach", uid, index, copy.deepcopy(old)))
         self._attach(uid, index, att)
         self._record(("attach", uid, index, copy.deepcopy(att)))
+        self._note(uid, "embed" if old.is_link and not att.is_link else "update", name=att.name)
 
     def rename_attachment(self, uid: str, index: int, name: str) -> None:
         old = self._db.items[uid].attachments[index].name
         if name and name != old:
             self._rename_attachment(uid, index, name)
             self._record(("rename_attachment", uid, index, old, name))
+            self._note(uid, "rename", old=old, new=name)
 
     def change_columns(self, fn: Callable[[], Any]) -> Any:
         """Run ``fn`` (which edits ``db.columns``), then refresh; undoable."""
@@ -424,6 +443,12 @@ class AssetTreeModel(QAbstractItemModel):
                     _, uid, index, old, new = op
                     self._rename_attachment(uid, index, new if forward else old)
                     touched.append(uid)
+                elif kind == "note":
+                    _, uid, entry = op
+                    if forward:
+                        self._append_history(uid, copy.deepcopy(entry))
+                    else:
+                        self._pop_history(uid, entry)
         finally:
             self._replaying = False
         self.historyApplied.emit([u for u in dict.fromkeys(touched) if u in self._db.items])
@@ -437,11 +462,35 @@ class AssetTreeModel(QAbstractItemModel):
         elif not self._replaying:
             self.modified.emit()  # a change outside undo/redo
 
+    # ------------------------------------------------------- change history
+    def _note(self, uid: str, what: str, **details: Any) -> None:
+        """Add a change-history entry to ``uid``; it is part of the undo step.
+
+        Kinds: edit (field, old, new), create (source: the original of a
+        copy), move (from_parent, to_parent), hide, unhide, attach, link,
+        detach, update, embed (name), rename (old, new).
+        """
+        entry = {"at": dt.datetime.now().replace(microsecond=0).isoformat(),
+                 "by": self.author or _login_name(), "what": what, **details}
+        self._append_history(uid, entry)
+        self._record(("note", uid, copy.deepcopy(entry)))
+
+    def _append_history(self, uid: str, entry: dict[str, Any]) -> None:
+        self._db.items[uid].history.append(entry)
+        self.historyChanged.emit(uid)
+
+    def _pop_history(self, uid: str, entry: dict[str, Any]) -> None:
+        history = self._db.items[uid].history
+        if history and history[-1] == entry:
+            history.pop()
+            self.historyChanged.emit(uid)
+
     # ---------------------------------------------------------- primitives
     def _subtree_records(self, uid: str) -> list[dict[str, Any]]:
         items = [self._db.items[uid]] + [it for it, _ in self._db.walk(uid)]
         return [{"uid": it.uid, "parent": it.parent, "values": copy.deepcopy(it.values),
-                 "hidden": it.hidden, "attachments": copy.deepcopy(it.attachments)}
+                 "hidden": it.hidden, "attachments": copy.deepcopy(it.attachments),
+                 "history": copy.deepcopy(it.history)}
                 for it in items]
 
     def _insert(self, records: list[dict[str, Any]], parent: str | None, row: int) -> None:
@@ -452,6 +501,7 @@ class AssetTreeModel(QAbstractItemModel):
             item.values = copy.deepcopy(r["values"])
             item.hidden = r["hidden"]
             item.attachments = copy.deepcopy(r.get("attachments", []))
+            item.history = copy.deepcopy(r.get("history", []))
         self.endInsertRows()
         self._refresh_parent(parent)
 

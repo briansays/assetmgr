@@ -27,9 +27,11 @@ from PySide6.QtWidgets import (
 from .. import __version__
 from ..exporters import export_csv, export_xlsx
 from ..importers import ImportError_, apply_plan, read_table
+from ..clipboard import cell_text, header_mapping, is_writable, parse_cell, parse_tsv, to_tsv
 from ..model import COLUMNS_SUFFIX, DB_SUFFIX, UID_KEY, Database, DatabaseError, sorted_uids
 from .columns_dialog import ColumnsDialog
 from .detail_panel import DetailPanel
+from .duplicates_dialog import DuplicatesDialog
 from .import_dialog import ImportDialog
 from . import theme
 from .delegate import AssetDelegate
@@ -165,6 +167,12 @@ class MainWindow(QMainWindow):
         a.triggered.connect(slot)
         return a
 
+    def _table_shortcut(self, a: QAction) -> QAction:
+        """Make ``a``'s shortcut work only while the table has focus."""
+        a.setShortcutContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        self.view.addAction(a)
+        return a
+
     def _build_actions(self) -> None:
         K = QKeySequence.StandardKey
         self._action_icons: list[tuple[QAction, str]] = []
@@ -235,6 +243,8 @@ class MainWindow(QMainWindow):
                                   "Expand every item", icon="unfold-vertical")
         self.a_collapse = self._act("&Collapse All", self.collapse_all, "Ctrl+Shift+C",
                                     "Collapse every item", icon="fold-vertical")
+        self.a_dups = self._act("Find &Duplicates…", self.find_duplicates, "Ctrl+Shift+F",
+                                "Find items with the same serial number or other values")
         self.a_columns = self._act("&Manage Columns…", self.manage_columns, "Ctrl+Shift+M",
                                    "Add, edit, reorder or hide columns", icon="columns-3-cog",
                                    icon_text="Columns")
@@ -246,6 +256,20 @@ class MainWindow(QMainWindow):
         self.a_expiring.setCheckable(True)
 
         # Hiding
+        # Copy and paste work on the table only (see _table_shortcut), so the
+        # search box and the detail panel keep their own copy and paste.
+        self.a_copy = self._table_shortcut(self._act(
+            "&Copy", self.copy_cells, K.Copy,
+            "Copy the current cell, or the cells of this column in all selected rows"))
+        self.a_copy_rows = self._table_shortcut(self._act(
+            "Copy &Rows", self.copy_rows, "Ctrl+Alt+C",
+            "Copy the selected rows with a header row, for a spreadsheet"))
+        self.a_paste = self._table_shortcut(self._act(
+            "&Paste", self.paste_cells, K.Paste,
+            "Paste into the current cell, or into all selected rows"))
+        self.a_paste_new = self._table_shortcut(self._act(
+            "Paste as &New Items", self.paste_new_items, "Ctrl+Shift+V",
+            "Add one new item for each pasted line"))
         self.a_hide = self._act("&Hide", self.hide_selected, "Ctrl+Shift+H",
                                 "Hide the selected items (and their sub-items)", icon="eye-off")
         self.a_unhide = self._act("U&nhide", self.unhide_selected, "Ctrl+Shift+U",
@@ -307,10 +331,11 @@ class MainWindow(QMainWindow):
         fill(self.asset_menu, [
             self.a_undo, self.a_redo, None,
             self.a_add, self.a_add_sub, self.a_dup, self.a_delete, None,
+            self.a_copy, self.a_copy_rows, self.a_paste, self.a_paste_new, None,
             self.a_hide, self.a_unhide, self.a_unhide_all, self.a_show_hidden, None,
             self.a_up, self.a_down, self.a_indent, self.a_outdent, None,
             self.a_expand, self.a_collapse, None,
-            self.a_find, self.a_expiring, None,
+            self.a_find, self.a_expiring, self.a_dups, None,
             self.a_sort_apply, self.a_sort_clear, None,
             self.a_details, self.a_columns])
         fill(self.help_menu, [self.a_about])
@@ -358,6 +383,7 @@ class MainWindow(QMainWindow):
             {ThemeMode.SYSTEM: "monitor", ThemeMode.LIGHT: "sun",
              ThemeMode.DARK: "moon"}[self.theme.mode]))
         prefs = self.theme.settings
+        self.model.author = prefs.history_name
         self.view.setAlternatingRowColors(prefs.alternating_rows)
         if abs(self._font_scale() - getattr(self, "_column_scale", 0)) > 1e-3:
             self._apply_column_widths()
@@ -391,6 +417,187 @@ class MainWindow(QMainWindow):
         rows = self.view.selectionModel().selectedRows(0)
         uids = [self.model.uid_for(self.proxy.mapToSource(r)) for r in rows]
         return [u for u in uids if u]
+
+    # ============================================================ duplicates
+    def find_duplicates(self) -> None:
+        dlg = getattr(self, "_dups_dialog", None)
+        if dlg is None:
+            dlg = self._dups_dialog = DuplicatesDialog(
+                self.model, lambda uid: self._select(self.model.index_for(uid)),
+                self.remove_duplicates, self)
+        dlg.refresh()
+        dlg.show()
+        dlg.raise_()
+        dlg.activateWindow()
+
+    def remove_duplicates(self, uids: list[str]) -> bool:
+        """Remove ``uids`` (and their sub-items) as one undo step, after asking."""
+        db = self.model.db
+        top = [u for u in uids if not any(o != u and db.is_ancestor(o, u) for o in uids)]
+        subs = sum(db.descendant_count(u) for u in top)
+        msg = f"Remove {len(top)} duplicate item{'s' if len(top) != 1 else ''}"
+        if subs:
+            msg += f" and {subs} sub-item{'s' if subs != 1 else ''} inside them"
+        parent = getattr(self, "_dups_dialog", None) or self
+        if QMessageBox.question(parent, "Remove Duplicates", msg + "? You can undo this.") \
+                != QMessageBox.StandardButton.Yes:
+            return False
+        n = len(top)
+        self._do(f"Remove {n} Duplicate{'s' if n != 1 else ''}",
+                 lambda: [self.model.remove_item(u) for u in top])
+        self.statusBar().showMessage(
+            f"Removed {n + subs} item{'s' if n + subs != 1 else ''}. Undo brings them back.", 6000)
+        return True
+
+    # ========================================================= copy and paste
+    def _rows_in_view(self) -> list[QModelIndex]:
+        """Every row the tree shows, top to bottom (column 0, proxy indexes)."""
+        rows, ix = [], self.proxy.index(0, 0)
+        while ix.isValid():
+            rows.append(ix)
+            ix = self.view.indexBelow(ix)
+        return rows
+
+    def _visible_columns(self) -> list[int]:
+        """Logical column numbers in the order the header shows them."""
+        h = self.view.header()
+        return [h.logicalIndex(v) for v in range(h.count())
+                if not h.isSectionHidden(h.logicalIndex(v))]
+
+    def _selected_in_view_order(self) -> list[str]:
+        selected = set(self._selected_uids())
+        uids = [self.model.uid_for(self.proxy.mapToSource(r)) for r in self._rows_in_view()]
+        return [u for u in uids if u in selected]
+
+    def copy_cells(self) -> None:
+        cur = self.view.currentIndex()
+        uid = self._current_uid()
+        if uid is None:
+            return
+        col = self.model.column_def(self.proxy.mapToSource(cur).column())
+        uids = self._selected_in_view_order()
+        if uid not in uids:
+            uids = [uid]
+        db = self.model.db
+        text = to_tsv([[cell_text(col, db.get_value(db.items[u], col.key))] for u in uids])
+        if len(uids) == 1:
+            text = text.rstrip("\n")  # one cell: no line break after it
+        QApplication.clipboard().setText(text)
+        self.statusBar().showMessage(
+            f"Copied {col.label}" + (f" from {len(uids)} rows" if len(uids) > 1 else ""), 4000)
+
+    def copy_rows(self) -> None:
+        uids = self._selected_in_view_order()
+        if not uids:
+            return
+        cols = [self.model.column_def(c) for c in self._visible_columns()]
+        db = self.model.db
+        rows = [[c.label for c in cols]]
+        rows += [[cell_text(c, db.get_value(db.items[u], c.key)) for c in cols] for u in uids]
+        QApplication.clipboard().setText(to_tsv(rows))
+        self.statusBar().showMessage(
+            f"Copied {len(uids)} row{'s' if len(uids) != 1 else ''} with a header row", 4000)
+
+    def paste_cells(self) -> None:
+        grid = parse_tsv(QApplication.clipboard().text())
+        cur = self.view.currentIndex()
+        uid = self._current_uid()
+        if not grid or uid is None:
+            return
+        db = self.model.db
+        visible = self._visible_columns()
+        start = self.proxy.mapToSource(cur).column()
+        cols = [self.model.column_def(c) for c in visible[visible.index(start):]] \
+            if start in visible else [self.model.column_def(start)]
+        # A header row copied with Copy Rows names the columns: skip it.
+        if len(grid) > 1 and [c.strip().casefold() for c in grid[0][:len(cols)]] == \
+                [c.label.casefold() for c in cols[:len(grid[0])]]:
+            grid = grid[1:]
+        if len(grid) == 1 and len(grid[0]) == 1:
+            # One value: fill the current column of every selected row.
+            targets = self._selected_in_view_order()
+            if uid not in targets:
+                targets = [uid]
+            grid = [[grid[0][0]]] * len(targets)
+        else:
+            # A block of cells: fill down from the current row, as shown.
+            rows = [self.model.uid_for(self.proxy.mapToSource(r)) for r in self._rows_in_view()]
+            targets = rows[rows.index(uid):][:len(grid)]
+        changes, bad = [], 0
+        for u, cells in zip(targets, grid):
+            for col, text in zip(cols, cells):
+                if not is_writable(col):
+                    continue
+                try:
+                    value = parse_cell(col, text)
+                except (ValueError, TypeError):
+                    bad += 1
+                    continue
+                if db.items[u].values.get(col.key) != value:
+                    changes.append((u, col.key, value))
+        missing = len(grid) - len(targets)
+        if changes:
+            n = len(changes)
+            self._do(f"Paste ({n} Cell{'s' if n != 1 else ''})",
+                     lambda: [self.model.set_value(u, k, v) for u, k, v in changes])
+        notes = [f"Pasted {len(changes)} cell{'s' if len(changes) != 1 else ''}."]
+        if bad:
+            notes.append(f"{bad} value{'s' if bad != 1 else ''} did not fit the column and "
+                         f"{'were' if bad != 1 else 'was'} left out.")
+        if missing > 0:
+            notes.append(f"{missing} line{'s' if missing != 1 else ''} had no row below to go "
+                         "into. Use Paste as New Items to add rows.")
+        self.statusBar().showMessage(" ".join(notes), 8000)
+
+    def paste_new_items(self) -> None:
+        grid = parse_tsv(QApplication.clipboard().text())
+        if not grid:
+            return
+        db = self.model.db
+        mapping = header_mapping(grid[0], db.columns)
+        if mapping is not None:
+            grid = grid[1:]
+        else:  # no header: the cells go into the columns as the table shows them
+            mapping = {i: self.model.column_def(c).key
+                       for i, c in enumerate(self._visible_columns())}
+        if not grid:
+            return
+        records, bad = [], 0
+        for cells in grid:
+            values = {}
+            for i, text in enumerate(cells):
+                col = db.column(mapping.get(i, ""))
+                if not is_writable(col):
+                    continue
+                try:
+                    value = parse_cell(col, text)
+                except (ValueError, TypeError):
+                    bad += 1
+                    continue
+                if value is not None:
+                    values[col.key] = value
+            records.append(values)
+        # New items go after the current item, at the same level.
+        cur = self._current_uid()
+        parent = db.items[cur].parent if cur else None
+        row = db.row_of(cur) + 1 if cur else None
+        n = len(records)
+
+        def add() -> list[str]:
+            made = []
+            for i, values in enumerate(records):
+                ix = self.model.add_item(parent, None if row is None else row + i, values)
+                made.append(self.model.uid_for(ix))
+            return made
+
+        made = self._do(f"Paste {n} New Item{'s' if n != 1 else ''}", add)
+        if made:
+            self._select_many(made)
+        msg = f"Added {n} item{'s' if n != 1 else ''}."
+        if bad:
+            msg += f" {bad} value{'s' if bad != 1 else ''} did not fit the column and " \
+                   f"{'were' if bad != 1 else 'was'} left out."
+        self.statusBar().showMessage(msg, 8000)
 
     # ===================================================== multi-row editing
     def _multi_edit_targets(self, proxy_index: QModelIndex) -> list[str]:
@@ -452,6 +659,9 @@ class MainWindow(QMainWindow):
                   self.a_indent, self.a_outdent):
             a.setEnabled(uid is not None)
         self.a_delete.setEnabled(sel)
+        self.a_copy.setEnabled(uid is not None)
+        self.a_copy_rows.setEnabled(sel)
+        self.a_paste.setEnabled(uid is not None)
         selected = self._selected_uids()
         db_ = self.model.db
         self.a_hide.setEnabled(any(not db_.items[u].hidden for u in selected))
@@ -593,6 +803,7 @@ class MainWindow(QMainWindow):
         m = QMenu(self)
         for a in (self.a_undo, self.a_redo, None,
                   self.a_add, self.a_add_sub, self.a_dup, self.a_delete, None,
+                  self.a_copy, self.a_copy_rows, self.a_paste, self.a_paste_new, None,
                   self.a_hide, self.a_unhide, None,
                   self.a_up, self.a_down, self.a_indent, self.a_outdent):
             if a is None:

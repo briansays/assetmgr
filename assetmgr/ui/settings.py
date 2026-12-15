@@ -39,6 +39,8 @@ class AppSettings:
     # Autocomplete
     autocomplete: bool = True           # suggest values already used in a column
     autocomplete_anywhere: bool = False  # match inside the text, not only its start
+    # Change history
+    history_name: str = ""  # who made a change; "" = the login name
 
     def copy(self, **changes) -> "AppSettings":
         return replace(self, **changes)
@@ -84,6 +86,7 @@ class AppSettings:
             s.toolbar_style = d.toolbar_style
         if s.font_size:
             s.font_size = max(FONT_SIZE_RANGE[0], min(FONT_SIZE_RANGE[1], s.font_size))
+        s.history_name = str(s.history_name).strip()[:80]
         s.expiry_warning_days = max(WARNING_DAYS_RANGE[0],
                                     min(WARNING_DAYS_RANGE[1], s.expiry_warning_days))
         return s

@@ -288,6 +288,9 @@ class Item:
     values: dict[str, Any] = field(default_factory=dict)
     hidden: bool = False  # hidden rows are left out of the view unless "show hidden" is on
     attachments: list[Attachment] = field(default_factory=list)
+    # Change history, oldest first: {"at", "by", "what", ...details}. See
+    # AssetTreeModel._note for the kinds of entry.
+    history: list[dict[str, Any]] = field(default_factory=list)
 
 
 class DatabaseError(Exception):
@@ -620,7 +623,8 @@ class Database:
                 {"uid": it.uid, "parent": it.parent, "values": dict(it.values),
                  **({"hidden": True} if it.hidden else {}),
                  **({"attachments": [a.to_dict(base) for a in it.attachments]}
-                    if it.attachments else {})}
+                    if it.attachments else {}),
+                 **({"history": copy.deepcopy(it.history)} if it.history else {})}
                 for it, _ in self.walk()
             ],
         }
@@ -652,6 +656,8 @@ class Database:
                     item.hidden = bool(r.get("hidden", False))
                     item.attachments = [Attachment.from_dict(a, base)
                                         for a in r.get("attachments", [])]
+                    item.history = [dict(h) for h in r.get("history", [])
+                                    if isinstance(h, dict)]
                     progressed = True
                 else:
                     rest.append(r)
@@ -671,6 +677,34 @@ class Database:
         except json.JSONDecodeError as e:
             raise DatabaseError(f"file is not valid JSON: {e}") from e
         return cls.from_dict(data, Path(path).resolve().parent)
+
+
+def _match_text(col: ColumnDef, value: Any) -> str:
+    """Text for duplicate matching: case and extra spaces do not count."""
+    return " ".join(col.format(value).split()).casefold()
+
+
+def find_duplicates(db: Database, keys: list[str]) -> list[list[str]]:
+    """Groups of two or more items with the same values in all ``keys``.
+
+    An item with an empty value in any of the keys is in no group. Groups,
+    and the items in each group, are in tree order.
+    """
+    cols = [db.column(k) for k in keys]
+    if not cols or any(c is None for c in cols):
+        return []
+    groups: dict[tuple, list[str]] = {}
+    for item, _depth in db.walk():
+        parts = []
+        for c in cols:
+            v = db.get_value(item, c.key)
+            text = "" if v is None else _match_text(c, v)
+            if not text:
+                break
+            parts.append(text)
+        else:
+            groups.setdefault(tuple(parts), []).append(item.uid)
+    return [uids for uids in groups.values() if len(uids) > 1]
 
 
 _NUM_RE = re.compile(r"(\d+)")

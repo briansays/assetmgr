@@ -251,3 +251,19 @@ def test_save_keeps_file_permissions(tmp_path):
     db.add_item(values={"description": "x"})
     db.save(path)
     assert (path.stat().st_mode & 0o777) == 0o640           # existing file: kept
+
+
+def test_find_duplicates():
+    from assetmgr.model import find_duplicates
+    db = Database()
+    a = db.add_item(values={"description": "a", "serial_number": "SN-1", "vendor": "Dell"}).uid
+    b = db.add_item(a, values={"description": "b", "serial_number": " sn-1 ", "vendor": "dell"}).uid
+    c = db.add_item(values={"description": "c", "serial_number": "SN-1", "vendor": "HPE"}).uid
+    d = db.add_item(values={"description": "d", "serial_number": "SN 2"}).uid
+    e = db.add_item(values={"description": "e", "serial_number": "sn  2"}).uid
+    db.add_item(values={"description": "f"})                       # empty: never matches
+    db.add_item(values={"description": "g"})
+    assert find_duplicates(db, ["serial_number"]) == [[a, b, c], [d, e]]
+    assert find_duplicates(db, ["serial_number", "vendor"]) == [[a, b]]  # d, e: no vendor
+    assert find_duplicates(db, ["uid"]) == []
+    assert find_duplicates(db, ["nope"]) == [] and find_duplicates(db, []) == []

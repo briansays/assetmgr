@@ -5,6 +5,7 @@ from __future__ import annotations
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor, QFont, QFontDatabase, QFontInfo, QIcon, QPixmap
 from PySide6.QtWidgets import (
+    QLineEdit,
     QCheckBox,
     QColorDialog,
     QComboBox,
@@ -22,6 +23,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .tree_model import _login_name
 from .settings import FONT_SIZE_RANGE, TOOLBAR_STYLES, WARNING_DAYS_RANGE, AppSettings
 from .theme import system_font
 
@@ -209,6 +211,11 @@ class PreferencesDialog(QDialog):
         self.autocomplete_check = QCheckBox("Suggest values already used in a column while typing")
         self.anywhere_check = QCheckBox("Match anywhere in the text, not just the beginning")
         self.autocomplete_check.toggled.connect(self.anywhere_check.setEnabled)
+        self.history_name_edit = QLineEdit()
+        self.history_name_edit.setPlaceholderText(_login_name() or "Your name")
+        self.history_name_edit.setToolTip(
+            "The name that the change history shows for your changes. "
+            "Leave it empty to use your login name.")
         self.warning_spin = QSpinBox()
         self.warning_spin.setRange(*WARNING_DAYS_RANGE)
         self.warning_spin.setSuffix(" days")
@@ -218,6 +225,7 @@ class PreferencesDialog(QDialog):
         form.addRow("Autocomplete:", self.autocomplete_check)
         form.addRow("", self.anywhere_check)
         form.addRow("Warn before expiration:", self.warning_spin)
+        form.addRow("Name in change history:", self.history_name_edit)
         w = QWidget()
         lay = QVBoxLayout(w)
         lay.addLayout(form)
@@ -239,6 +247,7 @@ class PreferencesDialog(QDialog):
         self.reopen_check.setChecked(s.reopen_last_file)
         self.autocomplete_check.setChecked(s.autocomplete)
         self.anywhere_check.setChecked(s.autocomplete_anywhere)
+        self.history_name_edit.setText(s.history_name)
         self.anywhere_check.setEnabled(s.autocomplete)
         self.warning_spin.setValue(s.expiry_warning_days)
         self._update_font_enabled()
@@ -261,6 +270,7 @@ class PreferencesDialog(QDialog):
             reopen_last_file=self.reopen_check.isChecked(),
             autocomplete=self.autocomplete_check.isChecked(),
             autocomplete_anywhere=self.anywhere_check.isChecked(),
+            history_name=self.history_name_edit.text().strip(),
         )
 
     def _update_font_enabled(self) -> None:
