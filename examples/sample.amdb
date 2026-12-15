@@ -1,0 +1,373 @@
+{
+  "format": "assetmgr-db",
+  "version": 1,
+  "uid_prefix": "AM-",
+  "next_uid": 29,
+  "columns": [
+    {
+      "key": "description",
+      "label": "Description",
+      "type": "text",
+      "width": 280,
+      "visible": true,
+      "builtin": true
+    },
+    {
+      "key": "test",
+      "label": "test",
+      "type": "text",
+      "width": 140,
+      "visible": true
+    },
+    {
+      "key": "uid",
+      "label": "UID",
+      "type": "text",
+      "width": 90,
+      "visible": false,
+      "builtin": true
+    },
+    {
+      "key": "hostname",
+      "label": "Hostname",
+      "type": "text",
+      "width": 130,
+      "visible": true
+    },
+    {
+      "key": "item_type",
+      "label": "Type",
+      "type": "choice",
+      "width": 110,
+      "visible": true,
+      "choices": [
+        "Hardware",
+        "Software",
+        "License",
+        "Network",
+        "Configuration",
+        "Other"
+      ],
+      "builtin": true
+    },
+    {
+      "key": "vendor",
+      "label": "Vendor",
+      "type": "text",
+      "width": 140,
+      "visible": true,
+      "builtin": true
+    },
+    {
+      "key": "part_number",
+      "label": "Part Number",
+      "type": "text",
+      "width": 140,
+      "visible": true,
+      "builtin": true
+    },
+    {
+      "key": "serial_number",
+      "label": "Serial Number",
+      "type": "text",
+      "width": 140,
+      "visible": true,
+      "builtin": true
+    },
+    {
+      "key": "version",
+      "label": "Version",
+      "type": "text",
+      "width": 100,
+      "visible": true,
+      "builtin": true
+    },
+    {
+      "key": "status",
+      "label": "Status",
+      "type": "choice",
+      "width": 100,
+      "visible": true,
+      "choices": [
+        "Active",
+        "Spare",
+        "Ordered",
+        "In Repair",
+        "Retired"
+      ],
+      "builtin": true
+    },
+    {
+      "key": "location",
+      "label": "Location",
+      "type": "text",
+      "width": 140,
+      "visible": true,
+      "builtin": true
+    },
+    {
+      "key": "expiration",
+      "label": "Expiration",
+      "type": "date",
+      "width": 110,
+      "visible": true,
+      "builtin": true,
+      "track_expiry": true
+    },
+    {
+      "key": "notes",
+      "label": "Notes",
+      "type": "text",
+      "width": 240,
+      "visible": true,
+      "builtin": true
+    },
+    {
+      "key": "ip_address",
+      "label": "IP Address",
+      "type": "text",
+      "width": 120,
+      "visible": true
+    },
+    {
+      "key": "asset_tag_affixed",
+      "label": "Tagged",
+      "type": "bool",
+      "width": 70,
+      "visible": true
+    }
+  ],
+  "items": [
+    {
+      "uid": "AM-00001",
+      "parent": null,
+      "values": {
+        "description": "Lab Rack A",
+        "item_type": "Hardware",
+        "location": "Bldg 2 / Room 114",
+        "status": "Active"
+      }
+    },
+    {
+      "uid": "AM-00002",
+      "parent": "AM-00001",
+      "values": {
+        "description": "Compute Node 01",
+        "item_type": "Hardware",
+        "hostname": "cn01",
+        "vendor": "Dell",
+        "part_number": "R760",
+        "serial_number": "7XK2M93",
+        "status": "Active",
+        "ip_address": "10.20.0.11",
+        "asset_tag_affixed": true
+      }
+    },
+    {
+      "uid": "AM-00003",
+      "parent": "AM-00002",
+      "values": {
+        "item_type": "Hardware",
+        "status": "Active",
+        "description": "CPU: Xeon Gold 6430 (x2)",
+        "vendor": "Intel",
+        "part_number": "PK8071305120500"
+      }
+    },
+    {
+      "uid": "AM-00004",
+      "parent": "AM-00002",
+      "values": {
+        "item_type": "Hardware",
+        "status": "Active",
+        "description": "RAM: 512 GB DDR5 (16 x 32 GB)",
+        "vendor": "Samsung",
+        "part_number": "M321R4GA3BB6-CQK"
+      }
+    },
+    {
+      "uid": "AM-00005",
+      "parent": "AM-00002",
+      "values": {
+        "item_type": "Hardware",
+        "status": "Active",
+        "description": "GPU: L40S",
+        "vendor": "NVIDIA",
+        "part_number": "900-2G133-0080-000",
+        "serial_number": "1654823001234"
+      }
+    },
+    {
+      "uid": "AM-00006",
+      "parent": "AM-00002",
+      "values": {
+        "item_type": "Hardware",
+        "status": "Active",
+        "description": "NVMe 3.84 TB",
+        "vendor": "Micron",
+        "part_number": "MTFDKCC3T8TFR",
+        "serial_number": "22403B1F9A1C"
+      }
+    },
+    {
+      "uid": "AM-00007",
+      "parent": "AM-00002",
+      "values": {
+        "description": "Red Hat Enterprise Linux",
+        "item_type": "Software",
+        "vendor": "Red Hat",
+        "version": "9.4",
+        "status": "Active"
+      }
+    },
+    {
+      "uid": "AM-00008",
+      "parent": "AM-00007",
+      "values": {
+        "description": "RHEL subscription",
+        "item_type": "License",
+        "vendor": "Red Hat",
+        "part_number": "RH00004",
+        "expiration": "2027-01-04",
+        "notes": "Renewal quote requested"
+      }
+    },
+    {
+      "uid": "AM-00009",
+      "parent": "AM-00002",
+      "values": {
+        "description": "MATLAB",
+        "item_type": "Software",
+        "vendor": "MathWorks",
+        "version": "R2026b"
+      }
+    },
+    {
+      "uid": "AM-00010",
+      "parent": "AM-00009",
+      "values": {
+        "description": "license.lic",
+        "item_type": "License",
+        "vendor": "MathWorks",
+        "expiration": "2026-12-02",
+        "notes": "Network license file, /usr/local/MATLAB/licenses"
+      }
+    },
+    {
+      "uid": "AM-00019",
+      "parent": "AM-00002",
+      "values": {
+        "description": "test",
+        "item_type": "License",
+        "vendor": "Gemini",
+        "part_number": "ABC123",
+        "serial_number": "AAAAAAAAA1",
+        "expiration": "2025-12-14"
+      }
+    },
+    {
+      "uid": "AM-00011",
+      "parent": "AM-00001",
+      "values": {
+        "description": "Top-of-rack switch",
+        "item_type": "Network",
+        "hostname": "tor-a",
+        "vendor": "Arista",
+        "part_number": "DCS-7050SX3-48YC8",
+        "serial_number": "JPE21390123",
+        "version": "EOS 4.32",
+        "ip_address": "10.20.0.2",
+        "status": "Active"
+      }
+    },
+    {
+      "uid": "AM-00012",
+      "parent": "AM-00011",
+      "values": {
+        "description": "startup-config",
+        "item_type": "Configuration",
+        "version": "2026-11-30",
+        "notes": "configs/tor-a/startup-config"
+      }
+    },
+    {
+      "uid": "AM-00013",
+      "parent": "AM-00011",
+      "values": {
+        "description": "SFP28 25G SR optics (x8)",
+        "item_type": "Hardware",
+        "vendor": "Arista",
+        "part_number": "SFP-25G-SR"
+      }
+    },
+    {
+      "uid": "AM-00020",
+      "parent": "AM-00001",
+      "values": {
+        "description": "Echostar"
+      }
+    },
+    {
+      "uid": "AM-00025",
+      "parent": "AM-00020",
+      "values": {
+        "description": "RAM"
+      }
+    },
+    {
+      "uid": "AM-00026",
+      "parent": "AM-00020",
+      "values": {
+        "description": "GPU"
+      }
+    },
+    {
+      "uid": "AM-00028",
+      "parent": "AM-00020",
+      "values": {
+        "description": "CPU"
+      }
+    },
+    {
+      "uid": "AM-00014",
+      "parent": "AM-00001",
+      "values": {
+        "description": "PDU",
+        "item_type": "Hardware",
+        "vendor": "APC",
+        "part_number": "AP8868",
+        "ip_address": "10.20.0.3"
+      }
+    },
+    {
+      "uid": "AM-00015",
+      "parent": null,
+      "values": {
+        "description": "Spares shelf",
+        "location": "Bldg 2 / Cage 3",
+        "status": "Spare"
+      }
+    },
+    {
+      "uid": "AM-00016",
+      "parent": "AM-00015",
+      "values": {
+        "description": "NVMe 3.84 TB",
+        "item_type": "Hardware",
+        "vendor": "Micron",
+        "status": "Spare"
+      }
+    },
+    {
+      "uid": "AM-00017",
+      "parent": null,
+      "values": {
+        "description": "VMware vSphere Enterprise Plus",
+        "item_type": "License",
+        "vendor": "Broadcom",
+        "expiration": "2027-10-10",
+        "status": "Active"
+      }
+    }
+  ]
+}

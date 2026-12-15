@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "assetmgr"
+version = "0.1.0"
+description = "Hardware and software configuration item manager"
+requires-python = ">=3.10"
+dependencies = ["PySide6>=6.6", "openpyxl>=3.1"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+build = ["pyinstaller>=6.10"]
+
+[project.gui-scripts]
+assetmgr = "assetmgr.__main__:main"
+
+[tool.setuptools.packages.find]
+include = ["assetmgr*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.setuptools.package-data]
+assetmgr = ["resources/icons/*.svg", "resources/icons/*.txt", "resources/*.png"]
