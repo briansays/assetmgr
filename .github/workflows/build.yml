@@ -80,7 +80,7 @@ jobs:
           ./packaging/windows/test_installer.ps1 -Installer $setup.FullName
 
       - name: Keep the builds
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v7
         with:
           name: AssetMgr-${{ matrix.name }}
           if-no-files-found: error

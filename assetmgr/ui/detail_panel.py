@@ -44,6 +44,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..history import describe_change  # noqa: F401 - re-exported
 from ..model import UID_KEY, Attachment, ColumnDef, ColumnType, ExpiryStatus, format_size
 from . import theme
 from .autocomplete import SuggestComboBox, SuggestLineEdit, suggestions_for
@@ -79,53 +80,6 @@ class _NotesEdit(QPlainTextEdit):
             self.committed.emit()
             return
         super().keyPressEvent(e)
-
-
-def _short(col: ColumnDef | None, value: Any) -> str:
-    if value is None or value == "":
-        return "(empty)"
-    text = col.format(value) if col else str(value)
-    first = text.split("\n", 1)[0]
-    if len(first) > 60:
-        first = first[:57] + "…"
-    elif first != text:
-        first += " …"
-    return f"“{first}”"
-
-
-def describe_change(db, e: dict[str, Any]) -> str:
-    """One history entry in words, e.g. 'Vendor: “HPE” → “Dell”'."""
-    what = e.get("what")
-
-    def name_of(uid: str | None) -> str:
-        if uid is None:
-            return "the top level"
-        it = db.items.get(uid)
-        return (it.values.get("description") or uid) if it else f"{uid} (deleted)"
-
-    if what == "edit":
-        col = db.column(e.get("field", ""))
-        label = col.label if col else f"{e.get('field')} (removed column)"
-        return f"{label}: {_short(col, e.get('old'))} → {_short(col, e.get('new'))}"
-    if what == "create":
-        src = e.get("source")
-        return f"Created as a copy of {name_of(src)}" if src else "Created"
-    if what == "move":
-        if e.get("from_parent") == e.get("to_parent"):
-            return "Moved to a new position in the same parent"
-        return f"Moved from {name_of(e.get('from_parent'))} to {name_of(e.get('to_parent'))}"
-    simple = {"hide": "Hidden", "unhide": "Unhidden"}
-    if what in simple:
-        return simple[what]
-    name = f"“{e.get('name', '')}”"
-    files = {"attach": f"Attached {name}", "link": f"Linked {name}",
-             "detach": f"Removed attachment {name}", "update": f"Updated attachment {name}",
-             "embed": f"Embedded a copy of {name}"}
-    if what in files:
-        return files[what]
-    if what == "rename":
-        return f"Renamed attachment “{e.get('old')}” to “{e.get('new')}”"
-    return str(what)
 
 
 class OpenedCopies(QObject):

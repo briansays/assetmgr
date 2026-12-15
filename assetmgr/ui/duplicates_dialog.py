@@ -30,16 +30,20 @@ class DuplicatesDialog(QDialog):
     """Modeless: it stays open while you work in the main window.
 
     ``select(uid)`` shows an item in the main window. ``remove(uids)`` removes
-    items (after asking) and returns True if it did.
+    items (after asking) and returns True if it did. ``merge(plan)`` merges each
+    ``(keep, [others])`` of ``plan`` (after asking) and returns True if it did.
     """
 
     def __init__(self, model: AssetTreeModel, select: Callable[[str], None],
-                 remove: Callable[[list[str]], bool], parent: QWidget | None = None) -> None:
+                 remove: Callable[[list[str]], bool],
+                 merge: Callable[[list[tuple[str, list[str]]]], bool] | None = None,
+                 parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setWindowTitle("Find Duplicates")
         self.model = model
         self._select = select
         self._remove = remove
+        self._merge = merge
         self._checked: set[str] = set()
 
         self.columns = QListWidget()
@@ -69,10 +73,17 @@ class DuplicatesDialog(QDialog):
         self.btn_none.clicked.connect(self.uncheck_all)
         self.btn_remove = QPushButton("Remove Checked…")
         self.btn_remove.clicked.connect(self.remove_checked)
+        self.btn_merge = QPushButton("Merge Checked…")
+        self.btn_merge.setToolTip(
+            "In each group, merge the checked items into the first item that is not "
+            "checked: its empty fields get their values, and their attachments and "
+            "sub-items move to it. Then remove the checked items.")
+        self.btn_merge.clicked.connect(self.merge_checked)
         row = QHBoxLayout()
         for b in (self.btn_all_but_first, self.btn_none):
             row.addWidget(b)
         row.addStretch(1)
+        row.addWidget(self.btn_merge)
         row.addWidget(self.btn_remove)
         right = QWidget()
         rl = QVBoxLayout(right)
@@ -210,6 +221,8 @@ class DuplicatesDialog(QDialog):
         n = len(self._checked)
         self.btn_remove.setEnabled(n > 0)
         self.btn_remove.setText(f"Remove {n} Checked…" if n else "Remove Checked…")
+        self.btn_merge.setText(f"Merge {n} Checked…" if n else "Merge Checked…")
+        self.btn_merge.setEnabled(bool(self.merge_plan()) and self._merge is not None)
         self.btn_all_but_first.setEnabled(bool(self.groups))
         self.btn_none.setEnabled(n > 0)
 
@@ -233,6 +246,25 @@ class DuplicatesDialog(QDialog):
         uid = row.data(0, UID_ROLE)
         if uid and uid in self.model.db.items:
             self._select(uid)
+
+    def merge_plan(self) -> list[tuple[str, list[str]]]:
+        """For each group with checked items: (first unchecked item, checked items).
+
+        A group where every item is checked has nothing to merge into; it is left out.
+        """
+        plan = []
+        for group in getattr(self, "groups", []):
+            others = [u for u in group if u in self._checked]
+            keep = next((u for u in group if u not in self._checked), None)
+            if others and keep:
+                plan.append((keep, others))
+        return plan
+
+    def merge_checked(self) -> None:
+        plan = self.merge_plan()
+        if plan and self._merge and self._merge(plan):
+            self._checked.clear()
+            self.refresh()
 
     def remove_checked(self) -> None:
         uids = [u for u in self._checked if u in self.model.db.items]

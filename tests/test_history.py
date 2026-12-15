@@ -150,3 +150,107 @@ def test_login_name_is_used_without_a_preference(win):
     node = uid(w, "node")
     w._do("v", lambda: m.set_value(node, "vendor", "Dell"))
     assert m.db.items[node].history[-1]["by"] == _login_name()
+
+
+# ------------------------------------------------- history across items
+import datetime as dt  # noqa: E402
+
+from assetmgr.history import (  # noqa: E402
+    HISTORY_HEADERS,
+    collect,
+    export_history_csv,
+    export_history_xlsx,
+    filter_rows,
+    people,
+)
+
+
+def _history_db():
+    db = Database()
+    a = db.add_item(values={"description": "Server", "vendor": "HPE"})
+    b = db.add_item(values={"description": "Switch"})
+    a.history = [
+        {"at": "2026-11-01T09:00:00", "by": "Dana", "what": "create"},
+        {"at": "2026-12-10T10:00:00", "by": "Lee", "what": "edit", "field": "vendor",
+         "old": "Dell", "new": "HPE"},
+    ]
+    b.history = [
+        {"at": "2026-12-01T08:00:00", "by": "Dana", "what": "hide"},
+        {"at": "2026-12-01T08:00:00", "by": "Dana", "what": "unhide"},
+    ]
+    return db, a.uid, b.uid
+
+
+def test_collect_is_newest_first_and_keeps_order_within_a_second():
+    db, a, b = _history_db()
+    rows = collect(db)
+    assert [(r.uid, r.entry["what"]) for r in rows] == [
+        (a, "edit"), (b, "unhide"), (b, "hide"), (a, "create")]
+    assert rows[0].item == "Server" and rows[0].change == "Vendor: “Dell” → “HPE”"
+    assert [r.uid for r in collect(db, [b, "AM-99999"])] == [b, b]
+    assert people(rows) == ["Dana", "Lee"]
+
+
+def test_filter_by_person_dates_and_text():
+    db, a, b = _history_db()
+    rows = collect(db)
+    assert len(filter_rows(rows, person="Dana")) == 3
+    dec = filter_rows(rows, start=dt.date(2026, 12, 1), end=dt.date(2026, 12, 1))
+    assert [r.entry["what"] for r in dec] == ["unhide", "hide"]   # end day included
+    assert len(filter_rows(rows, start=dt.date(2026, 12, 2))) == 1
+    assert [r.uid for r in filter_rows(rows, text="  switch ")] == [b, b]
+    assert [r.entry["what"] for r in filter_rows(rows, text="dell")] == ["edit"]
+    assert filter_rows(rows, person="Lee", text="hidden") == []
+
+
+def test_export_history_csv_and_xlsx(tmp_path):
+    import csv
+
+    from openpyxl import load_workbook
+    db, a, _b = _history_db()
+    rows = collect(db)
+    assert export_history_csv(db, rows, tmp_path / "h.csv") == 4
+    with open(tmp_path / "h.csv", encoding="utf-8-sig", newline="") as f:
+        got = list(csv.reader(f))
+    assert got[0] == HISTORY_HEADERS
+    assert got[1] == ["2026-12-10 10:00:00", "Lee", a, "Server", "Vendor: “Dell” → “HPE”",
+                      "edit", "Vendor", "Dell", "HPE"]
+    assert export_history_xlsx(db, rows, tmp_path / "h.xlsx") == 4
+    ws = load_workbook(tmp_path / "h.xlsx").active
+    assert [c.value for c in ws[1]] == HISTORY_HEADERS
+    assert ws.cell(2, 1).value == dt.datetime(2026, 12, 10, 10, 0)
+    assert ws.max_row == 5
+
+
+def test_history_window_filters_follows_changes_and_exports(win, monkeypatch, tmp_path):
+    w, m = win, win.model
+    node, shelf = uid(w, "node"), uid(w, "Shelf")
+    w._do("v", lambda: m.set_value(node, "vendor", "Dell"))
+    w._do("v", lambda: m.set_value(shelf, "vendor", "HPE"))
+    w.show_history()
+    dlg = w._history_dialog
+    assert dlg.list.topLevelItemCount() == 2
+    assert dlg.list.topLevelItem(0).text(3) == "Shelf"
+    assert [dlg.person.itemText(i) for i in range(dlg.person.count())] == ["Everyone", "Dana"]
+    dlg.text.setText("node")
+    assert dlg.list.topLevelItemCount() == 1 and dlg.summary.text() == "1 of 2 changes"
+    dlg.clear_filters()
+    w._select(m.index_for(shelf))
+    dlg.selected_only.setChecked(True)
+    assert [r.uid for r in dlg.shown_rows] == [shelf]
+    dlg.clear_filters()
+    # A new change shows after the dialog's short refresh delay.
+    w._do("v", lambda: m.set_value(node, "vendor", "Lenovo"))
+    dlg._timer.timeout.emit()
+    assert dlg.list.topLevelItemCount() == 3
+    w.undo_stack.undo()
+    dlg._timer.timeout.emit()
+    assert dlg.list.topLevelItemCount() == 2
+    # Double-click shows the item; export writes the shown rows.
+    dlg._show_item(dlg.list.topLevelItem(1), 0)
+    assert w._current_uid() == node
+    dlg.text.setText("shelf")
+    out = tmp_path / "x.csv"
+    monkeypatch.setattr(w, "_save_name", lambda *a, **k: str(out))
+    dlg._export(dlg.shown_rows, "csv")
+    assert out.read_text(encoding="utf-8-sig").count("\n") == 2   # header + 1 row

@@ -105,3 +105,69 @@ def test_removing_an_item_and_its_parent_removes_each_once(win):
     assert win.remove_duplicates([rack, disk_a])
     assert rack not in db.items and disk_a not in db.items
     assert "Remove 1 duplicate item and 2 sub-items" in win.asked[-1]
+
+
+def uid_named(w, name):
+    return next(u for u, it in w.model.db.items.items() if it.values.get("description") == name)
+
+
+def check(dlg, *uids):
+    dlg._checked = set(uids)
+    dlg.refresh()
+
+
+def test_merge_fills_empty_fields_moves_children_and_undoes(win):
+    from assetmgr.model import Attachment
+    w, m = win, win.model
+    db = m.db
+    a, c = uid_named(w, "disk A"), uid_named(w, "disk C")
+    rack, shelf, spare = uid_named(w, "Rack"), uid_named(w, "Shelf"), uid_named(w, "spare")
+    db.items[c].values["location"] = "Cage 4"
+    db.items[a].attachments = [Attachment("photo.jpg", b"same")]
+    db.items[c].attachments = [Attachment("photo.jpg", b"same"), Attachment("rma.pdf", b"%PDF")]
+    before = db.to_dict()
+    w.find_duplicates()
+    dlg = w._dups_dialog
+    check(dlg, shelf, c)
+    assert dlg.merge_plan() == [(rack, [shelf]), (a, [c])]
+    assert dlg.btn_merge.isEnabled() and dlg.btn_merge.text() == "Merge 2 Checked…"
+    dlg.merge_checked()
+    assert "Merge 2 items into 2 items (AM-00001 Rack, AM-00002 disk A)?" in w.asked[-1]
+    assert shelf not in db.items and c not in db.items
+    assert db.items[spare].parent == rack                       # sub-item moved
+    assert db.items[a].values["location"] == "Cage 4"           # empty field filled
+    assert db.items[a].values["vendor"] == "Micron"             # own value kept
+    assert [x.name for x in db.items[a].attachments] == ["photo.jpg", "rma.pdf"]
+    entry = db.items[a].history[-1]
+    assert entry["what"] == "merge" and entry["kept"] == {"vendor": "Samsung"}
+    from assetmgr.history import describe_change
+    assert describe_change(db, entry) == (
+        f"Merged {c} “disk C” into this item; kept this item's value instead of "
+        "Vendor “Samsung”")
+    assert w.undo_stack.undoText() == "Merge 2 Duplicates"
+    assert "Merged 2 items, filled 1 empty field" in w.statusBar().currentMessage()
+    w.undo_stack.undo()
+    after = db.to_dict()
+    for d in (before, after):
+        d.pop("next_uid")
+    assert after == before
+
+
+def test_merge_into_an_item_inside_the_merged_one(win):
+    w, m = win, win.model
+    db = m.db
+    rack, a, b = uid_named(w, "Rack"), uid_named(w, "disk A"), uid_named(w, "disk B")
+    row = db.row_of(rack)
+    w._do("merge", lambda: m.merge_item(a, rack))      # keep disk A, which is in Rack
+    assert rack not in db.items
+    assert db.items[a].parent is None and db.row_of(a) == row
+    assert db.items[b].parent == a                      # Rack's other sub-item
+
+
+def test_no_merge_when_every_item_of_a_group_is_checked(win):
+    w = win
+    w.find_duplicates()
+    dlg = w._dups_dialog
+    check(dlg, uid_named(w, "Rack"), uid_named(w, "Shelf"))
+    assert dlg.merge_plan() == [] and not dlg.btn_merge.isEnabled()
+    assert dlg.btn_remove.isEnabled()

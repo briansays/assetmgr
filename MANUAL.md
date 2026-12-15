@@ -42,8 +42,14 @@ Asset → Find Duplicates… (⇧⌘F) finds items that have the same values, fo
 - Case and extra spaces do not count. An empty value never matches.
 - The results show one group for each shared value. Each row shows the item, its UID, its position in the tree and its number of sub-items.
 - To show an item in the table, double-click it. The dialog stays open while you work.
-- Check the items to remove. **Check All but the First** keeps the first item of each group and checks the others.
+- Check the items to remove or merge. **Check All but the First** keeps the first item of each group and checks the others.
 - **Remove Checked…** asks before it removes anything. It also tells you how many sub-items the checked items contain, because AssetMgr removes them too. The removal is one undo step.
+- **Merge Checked…** merges the checked items of each group into the first item of the group that is not checked. AssetMgr keeps that item. If you check all the items of a group, AssetMgr does not merge that group. A merge does these steps:
+  1. Each empty field of the kept item gets the value from the merged item.
+  2. If both items have a value, the kept item keeps its value. The history of the kept item records the other value.
+  3. The attachments and sub-items of the merged item move to the kept item. AssetMgr does not move an attachment if the kept item has the same file with the same name.
+  4. AssetMgr removes the merged item.
+- A merge is one undo step. The status bar shows how many fields, attachments and sub-items changed.
 - The results refresh when the data changes.
 
 ### Autocomplete
@@ -184,6 +190,21 @@ Paste as New Items uses these rules:
 
 Copy and paste use tab-separated text, so they work with Excel, Google Sheets and Numbers. Numbers keep all their digits. AssetMgr accepts thousands separators such as "1,200.50". Dates must use the ISO format `YYYY-MM-DD`.
 
+### Labels with QR codes
+
+To print labels for items, select the items, then select File → Print Labels… (Ctrl+P). The command is also in the right-click menu.
+
+Each label shows a QR code, the UID and the description. You can also add up to 3 more fields, for example Serial Number and Location. The QR code contains only the UID, so it is small and easy to scan.
+
+- **Labels** selects the label size. There are two sizes for label printers, with one label on each page. There are also three sheet layouts, the same as Avery 5160, L7160 and L7163 sheets.
+- **Skip labels at the start** leaves empty positions on the first sheet. Use it for a sheet that you used before.
+- The preview shows the first page.
+- **Print…** opens the print dialog. **Save as PDF…** writes a PDF file.
+
+When you print on a sheet, set the printer to "Actual size" or 100% scale. Otherwise the labels do not align with the sheet.
+
+To find an item from its label, scan the QR code into the search box. A handheld scanner types the UID and presses Enter. AssetMgr then selects the item and clears the search box for the next scan. If the item is hidden, AssetMgr also shows the hidden items. You can also type a UID and press Enter.
+
 ### Undo and redo
 
 Undo and redo are in the Asset menu and the toolbar. The keys are ⌘Z and ⇧⌘Z on macOS, and Ctrl+Z and Ctrl+Y on Windows and Linux. Undo covers every change to the database:
@@ -209,9 +230,10 @@ AssetMgr records these changes:
 
 - a field edit, with the old and the new value, for example "Vendor: “HPE” → “Dell”"
 - the creation of an item, including items from a paste, an import or Duplicate ("Created as a copy of …")
-- a move to a different parent
+- a move
 - hide and unhide
 - attachment changes: attach, link, remove, rename, update and embed
+- a merge from Find Duplicates, with the values that the kept item did not take
 
 Other details:
 
@@ -220,6 +242,16 @@ Other details:
 - AssetMgr saves the history in the `.amdb` file, with each item. A duplicate starts with its own history. It does not copy the history of the original.
 - When you delete an item, its history goes with it. If you undo the delete, the history comes back.
 - AssetMgr does not record column changes, such as a new column or a removed column.
+
+To see the changes to all the items, select Asset → Change History… (⇧⌘Y). The window shows the newest changes first. It stays open while you work, and it shows new changes when they occur.
+
+- Use **Who** to show the changes by one person.
+- Use **From** and **To** to show the changes in a date range. The range includes both dates.
+- Type in the search box to find text in the item, the UID or the change.
+- Select **Selected items only** to show only the items that you selected in the main window.
+- To show an item in the table, double-click its change.
+- **Export…** writes the changes that the window shows to a CSV or Excel file. For an edit, the file also has the field, the old value and the new value in separate columns.
+- The history of a deleted item is not in the window, because AssetMgr deletes it with the item.
 
 ### Drag and drop
 
@@ -299,6 +331,8 @@ Select one or more rows, then select Asset → Hide. Hide is also in the toolbar
 | Copy / copy rows | Ctrl+C / Ctrl+Alt+C |
 | Paste / paste as new items | Ctrl+V / Ctrl+Shift+V |
 | Find duplicates | Ctrl+Shift+F |
+| Change history (all items) | Ctrl+Shift+Y |
+| Print labels | Ctrl+P |
 
 On macOS, Ctrl means ⌘.
 
@@ -407,7 +441,7 @@ A database is one JSON file (`.amdb`). It contains the column definitions and a 
 
 - The keys in `values` are column keys.
 - Dates use the ISO format `YYYY-MM-DD`.
-- `history` is optional. Its entries are in time order, oldest first.
+- `history` is optional. Its entries are in time order, oldest first. Each entry has `at` (the time), `by` (the name) and `what` (the type of change), plus the details of the change.
 - A save is atomic. AssetMgr writes a temporary file, then renames it.
 
 ## Layout
@@ -417,6 +451,8 @@ assetmgr/model.py             Database, Item, ColumnDef, load/save, expiry (no Q
 assetmgr/exporters.py         CSV / Excel export
 assetmgr/importers.py         CSV / Excel import: read, map columns, plan, apply (no Qt)
 assetmgr/clipboard.py         copy and paste text: tab-separated cells, header detection (no Qt)
+assetmgr/history.py           change history: describe, collect, filter, export (no Qt)
+assetmgr/qrcode.py            QR code encoder for labels (no Qt)
 assetmgr/ui/tree_model.py     QAbstractItemModel + search/expiry filter proxy
 assetmgr/ui/tree_view.py      tree view with drag-and-drop reorder/nest
 assetmgr/ui/undo.py           undo/redo: records the primitive steps of each action
@@ -427,6 +463,8 @@ assetmgr/ui/autocomplete.py   column-value suggestions for editors
 assetmgr/ui/detail_panel.py   details dock: fields, multi-item edit, notes, attachments
 assetmgr/ui/import_dialog.py  column mapping and preview for imports
 assetmgr/ui/duplicates_dialog.py  Find Duplicates dialog
+assetmgr/ui/history_dialog.py     Change History window
+assetmgr/ui/labels.py             label layouts, drawing, Print Labels dialog
 assetmgr/ui/theme.py          palettes, fonts, accent/expiry colors, themed SVG icons
 assetmgr/ui/settings.py       AppSettings: user preferences saved with QSettings
 assetmgr/ui/preferences.py    Preferences window
@@ -439,6 +477,6 @@ packaging/linux/              install.sh and icon for the Linux menu
 
 ## Next ideas
 
-- Filter the change history by person or by date, and export it.
-- Print a label with a QR code for an item, so a scan opens its record.
-- Merge two duplicate items into one, instead of removing one of them.
+- Keep backup copies of the database when you save, and restore a backup.
+- Lend items to people: record who has an item, and when it must come back.
+- Show totals, for example the cost of the items in each location or status.

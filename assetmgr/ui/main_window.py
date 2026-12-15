@@ -26,12 +26,15 @@ from PySide6.QtWidgets import (
 
 from .. import __version__
 from ..exporters import export_csv, export_xlsx
+from ..history import export_history_csv, export_history_xlsx
 from ..importers import ImportError_, apply_plan, read_table
 from ..clipboard import cell_text, header_mapping, is_writable, parse_cell, parse_tsv, to_tsv
 from ..model import COLUMNS_SUFFIX, DB_SUFFIX, UID_KEY, Database, DatabaseError, sorted_uids
 from .columns_dialog import ColumnsDialog
 from .detail_panel import DetailPanel
 from .duplicates_dialog import DuplicatesDialog
+from .history_dialog import HistoryDialog
+from .labels import LabelsDialog
 from .import_dialog import ImportDialog
 from . import theme
 from .delegate import AssetDelegate
@@ -243,6 +246,11 @@ class MainWindow(QMainWindow):
                                   "Expand every item", icon="unfold-vertical")
         self.a_collapse = self._act("&Collapse All", self.collapse_all, "Ctrl+Shift+C",
                                     "Collapse every item", icon="fold-vertical")
+        self.a_labels = self._act("Print &Labels…", self.print_labels, "Ctrl+P",
+                                  "Print labels with a QR code for the selected items",
+                                  icon="qr-code")
+        self.a_history = self._act("Change &History…", self.show_history, "Ctrl+Shift+Y",
+                                   "Show, filter and export the changes to all items")
         self.a_dups = self._act("Find &Duplicates…", self.find_duplicates, "Ctrl+Shift+F",
                                 "Find items with the same serial number or other values")
         self.a_columns = self._act("&Manage Columns…", self.manage_columns, "Ctrl+Shift+M",
@@ -326,6 +334,7 @@ class MainWindow(QMainWindow):
             self.a_new, self.a_open, None, self.a_save, self.a_save_as, None,
             self.a_export_csv, self.a_export_xlsx, None,
             self.a_import, None,
+            self.a_labels, None,
             self.a_import_cols, self.a_export_cols, None,
             self.appearance_menu, self.a_prefs, None, self.a_quit])
         fill(self.asset_menu, [
@@ -335,7 +344,7 @@ class MainWindow(QMainWindow):
             self.a_hide, self.a_unhide, self.a_unhide_all, self.a_show_hidden, None,
             self.a_up, self.a_down, self.a_indent, self.a_outdent, None,
             self.a_expand, self.a_collapse, None,
-            self.a_find, self.a_expiring, self.a_dups, None,
+            self.a_find, self.a_expiring, self.a_dups, self.a_history, None,
             self.a_sort_apply, self.a_sort_clear, None,
             self.a_details, self.a_columns])
         fill(self.help_menu, [self.a_about])
@@ -358,6 +367,7 @@ class MainWindow(QMainWindow):
         self.search.setClearButtonEnabled(True)
         self.search.setFixedWidth(240)
         self.search.textChanged.connect(self._filter_changed)
+        self.search.returnPressed.connect(self._search_entered)
         self._search_icon = self.search.addAction(QIcon(), QLineEdit.ActionPosition.LeadingPosition)
         tb.addWidget(self.search)
         self.theme_button = QToolButton()
@@ -418,13 +428,52 @@ class MainWindow(QMainWindow):
         uids = [self.model.uid_for(self.proxy.mapToSource(r)) for r in rows]
         return [u for u in uids if u]
 
+    # =============================================================== labels
+    def print_labels(self) -> None:
+        uids = self._selected_in_view_order()
+        if not uids:
+            return
+        dlg = LabelsDialog(self.model.db, uids, self, self._last_dir())
+        if dlg.exec() and getattr(dlg, "saved_path", None):
+            self._remember_dir(dlg.saved_path)
+            self.statusBar().showMessage(f"Saved {len(uids)} labels to {dlg.saved_path}", 6000)
+
+    # ======================================================== change history
+    def show_history(self) -> None:
+        dlg = getattr(self, "_history_dialog", None)
+        if dlg is None:
+            dlg = self._history_dialog = HistoryDialog(
+                self.model, lambda uid: self._select(self.model.index_for(uid)),
+                self._selected_uids, self.export_history, self)
+        dlg.refresh()
+        dlg.show()
+        dlg.raise_()
+        dlg.activateWindow()
+
+    def export_history(self, rows, kind: str) -> None:
+        csv_kind = kind == "csv"
+        title = "Export History to CSV" if csv_kind else "Export History to Excel"
+        suffix = ".csv" if csv_kind else ".xlsx"
+        stem = f"{self.path.stem if self.path else 'assets'}-history"
+        fn = self._save_name(title, suffix, "CSV (*.csv)" if csv_kind
+                             else "Excel Workbook (*.xlsx)", stem)
+        if not fn:
+            return
+        fn_export = export_history_csv if csv_kind else export_history_xlsx
+        try:
+            n = fn_export(self.model.db, rows, fn)
+        except (OSError, ValueError) as e:
+            QMessageBox.critical(self, title, f"Export failed:\n{e}")
+            return
+        self.statusBar().showMessage(f"Exported {n} changes to {fn}", 5000)
+
     # ============================================================ duplicates
     def find_duplicates(self) -> None:
         dlg = getattr(self, "_dups_dialog", None)
         if dlg is None:
             dlg = self._dups_dialog = DuplicatesDialog(
                 self.model, lambda uid: self._select(self.model.index_for(uid)),
-                self.remove_duplicates, self)
+                self.remove_duplicates, self.merge_duplicates, self)
         dlg.refresh()
         dlg.show()
         dlg.raise_()
@@ -447,6 +496,44 @@ class MainWindow(QMainWindow):
                  lambda: [self.model.remove_item(u) for u in top])
         self.statusBar().showMessage(
             f"Removed {n + subs} item{'s' if n + subs != 1 else ''}. Undo brings them back.", 6000)
+        return True
+
+    def merge_duplicates(self, plan: list[tuple[str, list[str]]]) -> bool:
+        """Merge each ``(keep, others)`` as one undo step, after asking."""
+        db = self.model.db
+        n = sum(len(o) for _k, o in plan)
+        keeps = [f"{k} {db.items[k].values.get('description') or ''}".strip() for k, _o in plan]
+        shown = ", ".join(keeps[:3]) + (f" and {len(keeps) - 3} more" if len(keeps) > 3 else "")
+        msg = (f"Merge {n} item{'s' if n != 1 else ''} into {len(plan)} "
+               f"item{'s' if len(plan) != 1 else ''} ({shown})?\n\n"
+               "Empty fields get the merged items' values. Where both items have a value, "
+               "the kept item's value stays. Attachments and sub-items move to the kept "
+               "item. Then the merged items are removed. You can undo this.")
+        parent = getattr(self, "_dups_dialog", None) or self
+        if QMessageBox.question(parent, "Merge Duplicates", msg) != QMessageBox.StandardButton.Yes:
+            return False
+        totals = {"filled": 0, "conflicts": 0, "attachments": 0, "children": 0}
+
+        def run():
+            for keep, others in plan:
+                for other in others:
+                    if other in db.items and keep in db.items:
+                        for k, v in self.model.merge_item(keep, other).items():
+                            totals[k] += v
+
+        self._do(f"Merge {n} Duplicate{'s' if n != 1 else ''}", run)
+        self._select(self.model.index_for(plan[0][0]))
+        parts = [f"Merged {n} item{'s' if n != 1 else ''}"]
+        if totals["filled"]:
+            parts.append(f"filled {totals['filled']} empty field"
+                         f"{'s' if totals['filled'] != 1 else ''}")
+        if totals["attachments"] or totals["children"]:
+            parts.append(f"moved {totals['attachments']} attachments and "
+                         f"{totals['children']} sub-items")
+        if totals["conflicts"]:
+            parts.append(f"kept {totals['conflicts']} different value"
+                         f"{'s' if totals['conflicts'] != 1 else ''} (see the history)")
+        self.statusBar().showMessage(", ".join(parts) + ".", 8000)
         return True
 
     # ========================================================= copy and paste
@@ -659,6 +746,7 @@ class MainWindow(QMainWindow):
                   self.a_indent, self.a_outdent):
             a.setEnabled(uid is not None)
         self.a_delete.setEnabled(sel)
+        self.a_labels.setEnabled(sel)
         self.a_copy.setEnabled(uid is not None)
         self.a_copy_rows.setEnabled(sel)
         self.a_paste.setEnabled(uid is not None)
@@ -805,6 +893,7 @@ class MainWindow(QMainWindow):
                   self.a_add, self.a_add_sub, self.a_dup, self.a_delete, None,
                   self.a_copy, self.a_copy_rows, self.a_paste, self.a_paste_new, None,
                   self.a_hide, self.a_unhide, None,
+                  self.a_labels, None,
                   self.a_up, self.a_down, self.a_indent, self.a_outdent):
             if a is None:
                 m.addSeparator()
@@ -1005,6 +1094,25 @@ class MainWindow(QMainWindow):
         self.proxy.set_expiring_only(self.a_expiring.isChecked())
         if self.proxy.is_filtering():
             self.view.expandAll()
+
+    def _search_entered(self) -> None:
+        """A UID typed (or scanned from a label's QR code) and Enter: go to that item.
+
+        The search box is cleared and keeps the focus, so the next scan works too.
+        """
+        text = self.search.text().strip().casefold()
+        uid = next((u for u in self.model.db.items if u.casefold() == text), None)
+        if uid is None:
+            return
+        self.search.clear()
+        note = ""
+        if self.model.db.is_effectively_hidden(uid) and not self.a_show_hidden.isChecked():
+            self.a_show_hidden.setChecked(True)
+            self._show_hidden_toggled()
+            note = " It is hidden, so hidden items are now shown."
+        self._select(self.model.index_for(uid))
+        label = self.model.db.items[uid].values.get("description") or uid
+        self.statusBar().showMessage(f"Found {uid}: {label}.{note}", 6000)
 
     # ============================================================== columns
     def _expanded_uids(self) -> set[str]:

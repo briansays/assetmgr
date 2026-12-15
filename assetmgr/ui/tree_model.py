@@ -335,6 +335,49 @@ class AssetTreeModel(QAbstractItemModel):
         self._note(uid, "move", from_parent=old_parent, to_parent=new_parent)
         return True
 
+    def merge_item(self, keep: str, other: str) -> dict[str, Any]:
+        """Merge ``other`` into ``keep``, then remove ``other``.
+
+        Empty fields of ``keep`` get the values of ``other``; where both have a
+        value, ``keep``'s value stays and the history entry records the other
+        one. Attachments (except exact copies) and sub-items move to ``keep``.
+        Run it inside one undo step. Returns counts for a status message.
+        """
+        db = self._db
+        src = db.items[other]
+        # If ``other`` contains ``keep``, move ``keep`` out first: removing
+        # ``other`` would remove it too.
+        if db.is_ancestor(other, keep):
+            self.move_item(keep, src.parent, db.row_of(other))
+        filled, kept = [], {}
+        for col in db.columns:
+            if col.key == UID_KEY:
+                continue
+            mine, theirs = db.items[keep].values.get(col.key), src.values.get(col.key)
+            if theirs in (None, ""):
+                continue
+            if mine in (None, ""):
+                self.set_value(keep, col.key, theirs)
+                filled.append(col.key)
+            elif mine != theirs and col.key != "description":  # source_name has it
+                kept[col.key] = theirs
+        have = {(a.name, a.sha256) for a in db.items[keep].attachments}
+        moved_atts = 0
+        for att in src.attachments:
+            if (att.name, att.sha256) not in have:
+                self.add_attachment(keep, copy.deepcopy(att))
+                have.add((att.name, att.sha256))
+                moved_atts += 1
+        children = list(db.children(other))
+        for c in children:
+            self.move_item(c, keep, db.child_count(keep))
+        self._note(keep, "merge", source=other,
+                   source_name=src.values.get("description") or "",
+                   filled=filled, kept=kept)
+        self.remove_item(other)
+        return {"filled": len(filled), "conflicts": len(kept),
+                "attachments": moved_atts, "children": len(children)}
+
     def set_hidden(self, uids: list[str], hidden: bool) -> int:
         """Hide or unhide items; returns how many changed."""
         n = 0
