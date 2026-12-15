@@ -1,5 +1,6 @@
 import datetime as dt
 import json
+import os
 
 import pytest
 
@@ -236,3 +237,17 @@ def test_both_paths_missing_keeps_the_absolute_path(tmp_path):
     f.unlink()
     a = Database.load(tmp_path / "d.amdb").items[u].attachments[0]
     assert a.link == str(f.resolve()) and not a.exists  # shown as "(missing)" with that path
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX permissions")
+def test_save_keeps_file_permissions(tmp_path):
+    path = tmp_path / "db.amdb"
+    db = Database()
+    db.save(path)
+    mask = os.umask(0)
+    os.umask(mask)
+    assert (path.stat().st_mode & 0o777) == 0o666 & ~mask   # new file: normal default
+    os.chmod(path, 0o640)
+    db.add_item(values={"description": "x"})
+    db.save(path)
+    assert (path.stat().st_mode & 0o777) == 0o640           # existing file: kept
