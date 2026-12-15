@@ -384,7 +384,7 @@ def test_multi_selection_follows_deletes_and_back_to_single(win):
 # ------------------------------------------------- linked attachments, write-back
 def test_linked_attachment_round_trip(tmp_path):
     f = tmp_path / "running-config.txt"
-    f.write_text("hostname a\n")
+    f.write_bytes(b"hostname a\n")  # bytes: write_text would add \r on Windows
     db = Database()
     u = db.add_item(values={"description": "sw"}).uid
     db.add_attachment(u, Attachment.from_file(f, link=True))
@@ -396,7 +396,7 @@ def test_linked_attachment_round_trip(tmp_path):
     assert '"link"' in raw and "aG9zdG5hbWU" not in raw   # path stored, not the content
     b = Database.load(path).items[u].attachments[0]
     assert b.link == str(f.resolve()) and b.read() == b"hostname a\n"
-    f.write_text("hostname b\n")                           # edits show through
+    f.write_bytes(b"hostname b\n")                         # edits show through
     assert b.text() == "hostname b\n"
     f.unlink()
     assert not b.exists and b.size == 0 and b.text() is None and b.sha256 == ""
@@ -409,7 +409,7 @@ def test_link_open_embed_and_remove(win, tmp_path, monkeypatch):
     monkeypatch.setattr(QDesktopServices, "openUrl", lambda url: opened.append(url.toLocalFile()))
     w = win
     f = tmp_path / "notes.cfg"
-    f.write_text("v1\n")
+    f.write_bytes(b"v1\n")
     u = uid(w, "node-2")
     w._select(w.model.index_for(u))
     p = w.details
@@ -420,7 +420,8 @@ def test_link_open_embed_and_remove(win, tmp_path, monkeypatch):
     assert p.btn_embed.isVisibleTo(p) and p.btn_embed.isEnabled()
 
     p.open_attachment()
-    assert opened == [str(f.resolve())]         # the real file, not a copy
+    from pathlib import Path
+    assert [Path(x) for x in opened] == [f.resolve()]   # the real file, not a copy
 
     p.embed_attachment()
     b = w.model.db.items[u].attachments[0]

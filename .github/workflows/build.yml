@@ -38,9 +38,9 @@ jobs:
       QT_QPA_PLATFORM: offscreen
       PYTHONUTF8: "1"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.13"
           cache: pip
@@ -73,7 +73,7 @@ jobs:
         run: python packaging/build.py ${{ matrix.build_args }}
 
       - name: Keep the builds
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: AssetMgr-${{ matrix.name }}
           if-no-files-found: error
