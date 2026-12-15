@@ -33,7 +33,7 @@ DefaultGroupName=AssetMgr
 DisableProgramGroupPage=yes
 ; Install for the current user (no admin rights) or for everyone: the user chooses.
 PrivilegesRequired=lowest
-PrivilegesRequiredOverridesAllowed=dialog
+PrivilegesRequiredOverridesAllowed=commandline dialog
 OutputDir={#OutputDir}
 OutputBaseFilename={#OutputName}
 SetupIconFile=..\AssetMgr.ico

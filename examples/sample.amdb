@@ -120,7 +120,8 @@
       "type": "text",
       "width": 240,
       "visible": true,
-      "builtin": true
+      "builtin": true,
+      "multiline": true
     },
     {
       "key": "ip_address",
@@ -168,10 +169,10 @@
       "parent": "AM-00002",
       "values": {
         "item_type": "Hardware",
-        "status": "Active",
         "description": "CPU: Xeon Gold 6430 (x2)",
         "vendor": "Intel",
-        "part_number": "PK8071305120500"
+        "part_number": "PK8071305120500",
+        "status": "Ordered"
       }
     },
     {
@@ -179,10 +180,10 @@
       "parent": "AM-00002",
       "values": {
         "item_type": "Hardware",
-        "status": "Active",
         "description": "RAM: 512 GB DDR5 (16 x 32 GB)",
         "vendor": "Samsung",
-        "part_number": "M321R4GA3BB6-CQK"
+        "part_number": "M321R4GA3BB6-CQK",
+        "status": "Ordered"
       }
     },
     {
@@ -190,11 +191,11 @@
       "parent": "AM-00002",
       "values": {
         "item_type": "Hardware",
-        "status": "Active",
         "description": "GPU: L40S",
         "vendor": "NVIDIA",
         "part_number": "900-2G133-0080-000",
-        "serial_number": "1654823001234"
+        "serial_number": "1654823001234",
+        "status": "Ordered"
       }
     },
     {

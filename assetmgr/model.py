@@ -239,17 +239,33 @@ class Attachment:
             return cls(name=p.name, added=added, link=str(p.resolve()))
         return cls(name=p.name, data=p.read_bytes(), added=added)
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self, base: Path | None = None) -> dict[str, Any]:
+        """``base`` is the database file's folder: a link also stores its path
+        relative to that folder, so the folder can move with its files."""
         if self.is_link:
-            return {"name": self.name, "added": self.added, "link": self.link}
+            d = {"name": self.name, "added": self.added, "link": self.link}
+            if base is not None:
+                try:
+                    d["link_rel"] = Path(os.path.relpath(self.link, base)).as_posix()
+                except ValueError:
+                    pass  # Windows: a different drive has no relative path
+            return d
         return {"name": self.name, "added": self.added, "size": self.size,
                 "sha256": self.sha256, "data": base64.b64encode(self.data).decode("ascii")}
 
     @classmethod
-    def from_dict(cls, d: dict[str, Any]) -> "Attachment":
+    def from_dict(cls, d: dict[str, Any], base: Path | None = None) -> "Attachment":
         name, added = str(d.get("name", "attachment")), str(d.get("added", ""))
         if d.get("link"):
-            return cls(name=name, added=added, link=str(d["link"]))
+            link = str(d["link"])
+            # Prefer the path relative to the database's folder when that file
+            # exists: the database and its files moved together. Otherwise
+            # keep the absolute path (the database moved on its own).
+            if base is not None and d.get("link_rel"):
+                rel = (base / d["link_rel"]).resolve()
+                if rel.is_file():
+                    link = str(rel)
+            return cls(name=name, added=added, link=link)
         data = base64.b64decode(d.get("data", ""))
         if d.get("sha256") and hashlib.sha256(data).hexdigest() != d["sha256"]:
             raise DatabaseError(f"attachment {d.get('name')!r} is corrupted (checksum mismatch)")
@@ -591,7 +607,8 @@ class Database:
         return expired, soon
 
     # -------------------------------------------------------------- persistence
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self, base: Path | None = None) -> dict[str, Any]:
+        """``base``: the folder of the file being written (for relative links)."""
         return {
             "format": DB_FORMAT,
             "version": FORMAT_VERSION,
@@ -601,14 +618,14 @@ class Database:
             "items": [
                 {"uid": it.uid, "parent": it.parent, "values": dict(it.values),
                  **({"hidden": True} if it.hidden else {}),
-                 **({"attachments": [a.to_dict() for a in it.attachments]}
+                 **({"attachments": [a.to_dict(base) for a in it.attachments]}
                     if it.attachments else {})}
                 for it, _ in self.walk()
             ],
         }
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> "Database":
+    def from_dict(cls, data: dict[str, Any], base: Path | None = None) -> "Database":
         if data.get("format") != DB_FORMAT:
             raise DatabaseError("not an AssetMgr database file")
         if int(data.get("version", 0)) > FORMAT_VERSION:
@@ -632,7 +649,7 @@ class Database:
                     item = db.add_item(parent, uid=r["uid"])
                     item.values = dict(r.get("values", {}))
                     item.hidden = bool(r.get("hidden", False))
-                    item.attachments = [Attachment.from_dict(a)
+                    item.attachments = [Attachment.from_dict(a, base)
                                         for a in r.get("attachments", [])]
                     progressed = True
                 else:
@@ -643,7 +660,8 @@ class Database:
         return db
 
     def save(self, path: str | os.PathLike[str]) -> None:
-        _atomic_write_json(Path(path), self.to_dict())
+        path = Path(path)
+        _atomic_write_json(path, self.to_dict(path.resolve().parent))
 
     @classmethod
     def load(cls, path: str | os.PathLike[str]) -> "Database":
@@ -651,7 +669,7 @@ class Database:
             data = json.loads(Path(path).read_text(encoding="utf-8"))
         except json.JSONDecodeError as e:
             raise DatabaseError(f"file is not valid JSON: {e}") from e
-        return cls.from_dict(data)
+        return cls.from_dict(data, Path(path).resolve().parent)
 
 
 _NUM_RE = re.compile(r"(\d+)")

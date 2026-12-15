@@ -20,6 +20,11 @@ This manual describes how to use AssetMgr and how it works. [README.md](README.m
   - To hide or show a column quickly, right-click the column header.
 - **Column definitions:** the File menu exports and imports column definitions as `.amcols` files. An import merges the definitions by key.
 - **Editing:** add an item or a sub-item, duplicate an item (with its sub-items), delete, move up or down, indent and outdent.
+- **Edit many rows in the table:** select two or more rows, then edit a cell in one of the selected rows. Press F2 or Enter, or start to type.
+  - The editor shows "Applies to N selected rows".
+  - When you finish the edit, AssetMgr sets the new value in that column for all the selected rows. The change is one undo step, for example "Edit Location (3 Items)".
+  - If you finish the edit without a change, AssetMgr changes no row. It does not copy the value of one row to the other rows.
+  - If you edit a row that is not in the selection, only that row changes.
 
 ### Expiration and search
 
@@ -82,7 +87,8 @@ You can attach files to any item, for example a switch's startup-config. There a
 - A **linked** file stays where it is. The database stores only the file's path, so it stays small.
   - Open opens the real file. AssetMgr always shows the current content of the file.
   - If someone moves or deletes the file, the list shows "(missing)". Open, Save As and Embed a copy are then not available.
-  - If you send the database to another person, they cannot open the linked files, unless they have the same files at the same paths.
+  - AssetMgr stores two paths for each linked file: the absolute path, and the path relative to the database's folder. When it opens the database, it uses the relative path if that file exists. Thus you can move or copy a folder that contains the database and its linked files. If you move only the database, AssetMgr uses the absolute path.
+  - If you send only the database to another person, they cannot open the linked files. They can open them only if they have the same files at the same paths. Send the folder with the database and its files, or embed the files.
 
 To attach files:
 
@@ -270,6 +276,18 @@ You can also set `ASSETMGR_SIGN_IDENTITY` and `ASSETMGR_NOTARY_PROFILE` instead 
   - adds a Start menu shortcut, and a desktop shortcut if the user selects it
   - registers the `.amdb` file type, so a double-click on a database opens it in AssetMgr
   - adds an uninstaller in Settings → Apps
+- `packaging/windows/test_installer.ps1` tests an installer. The GitHub Actions workflow runs it after each Windows build. The script does these steps:
+  1. It installs AssetMgr silently for the current user.
+  2. It checks the files, the shortcuts and the registry entries.
+  3. It opens `examples/sample.amdb` in the installed app.
+  4. It uninstalls AssetMgr and checks that the uninstaller removed everything.
+
+  You can also run the script on a Windows PC:
+
+  ```bat
+  pwsh packaging\windows\test_installer.ps1 -Installer dist\AssetMgr-<version>-windows-x64-setup.exe
+  ```
+
 - Without an installer, the build does not register the `.amdb` file type. To open a database, start AssetMgr and use File → Open. You can also drop the `.amdb` file on `AssetMgr.exe`.
 - Without `--sign`, the build has no signature. Windows SmartScreen can show a warning the first time a user starts it or the installer. To prevent the warning, sign with a code-signing certificate:
 
@@ -349,6 +367,6 @@ packaging/linux/              install.sh and icon for the Linux menu
 
 ## Next ideas
 
-- Test the Windows build and installer on a real Windows system, for example with a GitHub Actions workflow.
-- Edit cells of many selected rows directly in the table, as well as in the detail panel.
-- Store linked attachment paths relative to the database file, so that a folder with the database and its files can move.
+- Copy and paste cells between rows, and to and from a spreadsheet.
+- Show a history of changes for each item: who changed what, and when.
+- Find and remove duplicate items, for example items with the same serial number.

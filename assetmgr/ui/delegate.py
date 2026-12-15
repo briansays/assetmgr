@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any, Callable
+
 from PySide6.QtCore import QDate, QModelIndex, Qt
 from PySide6.QtGui import QDoubleValidator, QPalette
 from PySide6.QtWidgets import (
@@ -31,8 +33,33 @@ def _db(index: QModelIndex):
 
 
 class AssetDelegate(QStyledItemDelegate):
+    """Cell editors and painting.
+
+    The owner can set two hooks for editing many selected rows at once:
+    ``rows_affected(index) -> int`` says how many rows an edit of ``index``
+    changes (for the editor's hint), and ``multi_edit(index, raw) -> bool``
+    applies a finished edit; it returns False to fall back to a one-cell edit.
+    """
+
+    rows_affected: Callable[[QModelIndex], int] | None = None
+    multi_edit: Callable[[QModelIndex, Any], bool] | None = None
+
     # ----------------------------------------------------------------- editors
     def createEditor(self, parent, option, index: QModelIndex):
+        editor = self._create_editor(parent, option, index)
+        n = self.rows_affected(index) if self.rows_affected and editor is not None else 1
+        if n > 1:
+            hint = f"Applies to {n} selected rows"
+            editor.setToolTip(hint)
+            if isinstance(editor, QLineEdit):
+                editor.setPlaceholderText(hint)
+            elif isinstance(editor, QComboBox) and editor.lineEdit() is not None:
+                editor.lineEdit().setPlaceholderText(hint)
+            elif isinstance(editor, QPlainTextEdit):
+                editor.setPlaceholderText(hint)
+        return editor
+
+    def _create_editor(self, parent, option, index: QModelIndex):
         col: ColumnDef = index.data(ColumnRole)
         if col is None:
             return super().createEditor(parent, option, index)
@@ -98,15 +125,18 @@ class AssetDelegate(QStyledItemDelegate):
     def setModelData(self, editor, model, index: QModelIndex) -> None:
         if isinstance(editor, QDateEdit):
             d = editor.date()
-            model.setData(index, None if d == _EMPTY_DATE else d.toString("yyyy-MM-dd"))
+            raw = None if d == _EMPTY_DATE else d.toString("yyyy-MM-dd")
         elif isinstance(editor, QComboBox):
-            model.setData(index, editor.currentText())
+            raw = editor.currentText()
         elif isinstance(editor, QPlainTextEdit):
-            model.setData(index, editor.toPlainText())
+            raw = editor.toPlainText()
         elif isinstance(editor, QLineEdit):
-            model.setData(index, editor.text())
+            raw = editor.text()
         else:
-            super().setModelData(editor, model, index)
+            return super().setModelData(editor, model, index)
+        if self.multi_edit is not None and self.multi_edit(index, raw):
+            return
+        model.setData(index, raw)
 
     # ------------------------------------------------------------------ paint
     def paint(self, painter, option, index: QModelIndex) -> None:

@@ -536,3 +536,100 @@ def test_polling_catches_a_save_the_watcher_misses(win, app, monkeypatch):
     os.utime(opened[0])  # touched but not changed: no new undo step
     _wait_for(app, lambda: False, ms=1600)
     assert w.undo_stack.count() == count
+
+
+# ------------------------------------------------------ multi-row cell editing
+def _edit_cell(w, name, key, text):
+    """Open the real cell editor on row ``name``, type ``text``, commit it."""
+    from PySide6.QtWidgets import QStyleOptionViewItem
+    pix = w.proxy.mapFromSource(w.model.index_for(uid(w, name)))
+    pix = pix.siblingAtColumn(col_of(w, key))
+    ed = w.delegate.createEditor(w.view.viewport(), QStyleOptionViewItem(), pix)
+    w.delegate.setEditorData(ed, pix)
+    if hasattr(ed, "setCurrentText"):
+        ed.setCurrentText(text)
+    else:
+        ed.setText(text)
+    w.delegate.setModelData(ed, w.proxy, pix)
+    return ed
+
+
+def test_cell_edit_applies_to_all_selected_rows(win):
+    w = win
+    names = ["node-10", "node-2", "node-1"]
+    w._select_many([uid(w, n) for n in names])
+    ed = _edit_cell(w, "node-2", "vendor", "Dell")
+    assert ed.placeholderText() == "Applies to 3 selected rows"
+    db = w.model.db
+    assert [db.items[uid(w, n)].values.get("vendor") for n in names] == ["Dell"] * 3
+    assert db.items[uid(w, "Node-3")].values.get("vendor") is None   # not selected
+    assert w.undo_stack.undoText() == "Edit Vendor (3 Items)"
+    w.undo_stack.undo()
+    assert [db.items[uid(w, n)].values.get("vendor") for n in names] == [None] * 3
+
+
+def test_unchanged_cell_edit_does_not_copy_to_other_rows(win):
+    w = win
+    a, b = uid(w, "node-10"), uid(w, "node-2")
+    w._select_many([a, b])
+    count = w.undo_stack.count()
+    _edit_cell(w, "node-10", "cost", "5")     # node-10 already costs 5; node-2 costs 300
+    assert w.model.db.items[b].values["cost"] == 300 and w.undo_stack.count() == count
+
+
+def test_choice_number_and_bad_value_in_multi_edit(win, monkeypatch):
+    w = win
+    names = ["node-10", "node-2"]
+    w._select_many([uid(w, n) for n in names])
+    _edit_cell(w, "node-10", "status", "Retired")
+    _edit_cell(w, "node-10", "cost", "42")
+    db = w.model.db
+    assert [db.items[uid(w, n)].values.get("status") for n in names] == ["Retired"] * 2
+    assert [db.items[uid(w, n)].values.get("cost") for n in names] == [42, 42]
+    count = w.undo_stack.count()
+    monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: None)
+    _edit_cell(w, "node-10", "cost", "lots")  # invalid: falls back to the one-cell path
+    assert [db.items[uid(w, n)].values.get("cost") for n in names] == [42, 42]
+    assert w.undo_stack.count() == count
+
+
+def test_single_selection_edits_one_cell(win):
+    w = win
+    w._select(w.model.index_for(uid(w, "node-1")))
+    ed = _edit_cell(w, "node-1", "vendor", "HPE")
+    assert ed.placeholderText() == ""
+    assert w.model.db.items[uid(w, "node-1")].values["vendor"] == "HPE"
+    assert w.undo_stack.undoText() == "Edit Vendor"
+
+
+def test_editing_an_unselected_row_edits_only_that_row(win):
+    w = win
+    w._select_many([uid(w, "node-10"), uid(w, "node-2")])
+    _edit_cell(w, "Alpha", "vendor", "Cisco")
+    db = w.model.db
+    assert db.items[uid(w, "Alpha")].values["vendor"] == "Cisco"
+    assert db.items[uid(w, "node-10")].values.get("vendor") is None
+
+
+def test_typing_in_a_multi_selection_with_real_keys(win, app):
+    from PySide6.QtCore import QItemSelectionModel
+    from PySide6.QtTest import QTest
+    w = win
+    w.show()
+    names = ["node-10", "node-2", "Node-3"]
+    w._select_many([uid(w, n) for n in names])
+    cur = w.proxy.mapFromSource(w.model.index_for(uid(w, "node-2"))).siblingAtColumn(
+        col_of(w, "location"))
+    w.view.selectionModel().setCurrentIndex(cur, QItemSelectionModel.SelectionFlag.NoUpdate)
+    w.view.setFocus()
+    app.processEvents()
+    QTest.keyClick(w.view, "R")              # the first key opens the editor
+    app.processEvents()
+    editor = app.focusWidget()
+    QTest.keyClicks(editor, "ack B")         # the keyboard now types into the editor
+    assert editor is not w.view and "3 selected rows" in editor.toolTip()
+    QTest.keyClick(editor, Qt.Key.Key_Return)
+    app.processEvents()
+    db = w.model.db
+    assert [db.items[uid(w, n)].values.get("location") for n in names] == ["Rack B"] * 3
+    assert w.undo_stack.undoText() == "Edit Location (3 Items)"

@@ -181,3 +181,58 @@ def test_column_type_is_always_enum():
     assert c.type is ColumnType.CHOICE
     with pytest.raises(ValueError):
         c.type = "bogus"
+
+
+def test_linked_paths_follow_a_moved_folder(tmp_path):
+    import shutil
+    from assetmgr.model import Attachment
+    proj = tmp_path / "proj"
+    (proj / "configs").mkdir(parents=True)
+    (proj / "configs" / "sw1.cfg").write_bytes(b"one")
+    outside = tmp_path / "shared" / "policy.txt"
+    outside.parent.mkdir()
+    outside.write_bytes(b"policy")
+    db = Database()
+    u = db.add_item(values={"description": "sw1"}).uid
+    db.add_attachment(u, Attachment.from_file(proj / "configs" / "sw1.cfg", link=True))
+    db.add_attachment(u, Attachment.from_file(outside, link=True))
+    db.save(proj / "lab.amdb")
+    raw = (proj / "lab.amdb").read_text()
+    assert '"link_rel": "configs/sw1.cfg"' in raw and '"link_rel": "../shared/policy.txt"' in raw
+
+    # 1. The folder moves with its files: the relative path finds them.
+    moved = tmp_path / "elsewhere" / "proj2"
+    moved.parent.mkdir()
+    shutil.move(str(proj), str(moved))
+    atts = Database.load(moved / "lab.amdb").items[u].attachments
+    assert atts[0].link == str((moved / "configs" / "sw1.cfg").resolve()) and atts[0].read() == b"one"
+    # ../shared is not there relative to the new place: the absolute path still works.
+    assert atts[1].link == str(outside.resolve()) and atts[1].read() == b"policy"
+
+    # 2. Saving again stores the new absolute and relative paths.
+    db2 = Database.load(moved / "lab.amdb")
+    db2.save(moved / "lab.amdb")
+    raw = (moved / "lab.amdb").read_text()
+    assert '"link_rel": "configs/sw1.cfg"' in raw
+    assert str((moved / "configs" / "sw1.cfg").resolve()).replace("\\", "\\\\") in raw
+
+    # 3. The database moves on its own: the relative path finds nothing,
+    #    so the absolute path is used.
+    lone = tmp_path / "lone"
+    lone.mkdir()
+    shutil.copy(moved / "lab.amdb", lone / "lab.amdb")
+    a = Database.load(lone / "lab.amdb").items[u].attachments[0]
+    assert a.link == str((moved / "configs" / "sw1.cfg").resolve()) and a.read() == b"one"
+
+
+def test_both_paths_missing_keeps_the_absolute_path(tmp_path):
+    from assetmgr.model import Attachment
+    f = tmp_path / "gone.txt"
+    f.write_bytes(b"x")
+    db = Database()
+    u = db.add_item().uid
+    db.add_attachment(u, Attachment.from_file(f, link=True))
+    db.save(tmp_path / "d.amdb")
+    f.unlink()
+    a = Database.load(tmp_path / "d.amdb").items[u].attachments[0]
+    assert a.link == str(f.resolve()) and not a.exists  # shown as "(missing)" with that path

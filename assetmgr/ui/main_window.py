@@ -27,7 +27,7 @@ from PySide6.QtWidgets import (
 from .. import __version__
 from ..exporters import export_csv, export_xlsx
 from ..importers import ImportError_, apply_plan, read_table
-from ..model import COLUMNS_SUFFIX, DB_SUFFIX, Database, DatabaseError, sorted_uids
+from ..model import COLUMNS_SUFFIX, DB_SUFFIX, UID_KEY, Database, DatabaseError, sorted_uids
 from .columns_dialog import ColumnsDialog
 from .detail_panel import DetailPanel
 from .import_dialog import ImportDialog
@@ -80,7 +80,10 @@ class MainWindow(QMainWindow):
         self.view.setModel(self.proxy)
         self.view.expanded.connect(lambda ix: self._track_expansion(ix, True))
         self.view.collapsed.connect(lambda ix: self._track_expansion(ix, False))
-        self.view.setItemDelegate(AssetDelegate(self.view))
+        self.delegate = AssetDelegate(self.view)
+        self.delegate.rows_affected = self._rows_affected
+        self.delegate.multi_edit = self._multi_cell_edit
+        self.view.setItemDelegate(self.delegate)
         self.view.setAlternatingRowColors(True)
         self.view.setUniformRowHeights(True)
         self.view.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
@@ -388,6 +391,43 @@ class MainWindow(QMainWindow):
         rows = self.view.selectionModel().selectedRows(0)
         uids = [self.model.uid_for(self.proxy.mapToSource(r)) for r in rows]
         return [u for u in uids if u]
+
+    # ===================================================== multi-row editing
+    def _multi_edit_targets(self, proxy_index: QModelIndex) -> list[str]:
+        """The rows an edit of ``proxy_index`` applies to: all selected rows when
+        the edited row is one of several selected, otherwise none."""
+        uid = self.model.uid_for(self.proxy.mapToSource(proxy_index))
+        uids = self._selected_uids()
+        return uids if len(uids) > 1 and uid in uids else []
+
+    def _rows_affected(self, proxy_index: QModelIndex) -> int:
+        return len(self._multi_edit_targets(proxy_index)) or 1
+
+    def _multi_cell_edit(self, proxy_index: QModelIndex, raw) -> bool:
+        """Apply a finished cell edit to every selected row (one undo step).
+
+        Returns False to let the view make a normal one-cell edit.
+        """
+        targets = self._multi_edit_targets(proxy_index)
+        src = self.proxy.mapToSource(proxy_index)
+        col = self.model.column_def(src.column())
+        if not targets or col is None or col.key == UID_KEY:
+            return False
+        try:
+            value = col.coerce(raw)
+        except (ValueError, TypeError):
+            return False  # the one-cell path reports the bad value
+        db = self.model.db
+        uid = self.model.uid_for(src)
+        if db.items[uid].values.get(col.key) == value:
+            # Unchanged: do not copy this row's value over the others.
+            return True
+        changed = [u for u in targets if db.items[u].values.get(col.key) != value]
+        self._do(f"Edit {col.label} ({len(targets)} Items)",
+                 lambda: [self.model.set_value(u, col.key, value) for u in changed])
+        self.statusBar().showMessage(
+            f"Set {col.label} on {len(targets)} selected rows. Undo reverts all of them.", 5000)
+        return True
 
     def _select(self, source_index: QModelIndex, edit: bool = False) -> None:
         pix = self.proxy.mapFromSource(source_index)

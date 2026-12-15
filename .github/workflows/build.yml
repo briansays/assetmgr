@@ -72,6 +72,13 @@ jobs:
       - name: Build, smoke-test and package
         run: python packaging/build.py ${{ matrix.build_args }}
 
+      - name: Install, check and uninstall (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem dist -Filter "*-setup.exe" | Select-Object -First 1
+          ./packaging/windows/test_installer.ps1 -Installer $setup.FullName
+
       - name: Keep the builds
         uses: actions/upload-artifact@v5
         with:
