@@ -16,6 +16,11 @@ ONEFILE = _opts.parse_args().onefile and sys.platform != "darwin"
 ROOT = Path(SPECPATH).resolve().parent  # noqa: F821 - provided by PyInstaller
 sys.path.insert(0, str(ROOT))
 from assetmgr import __version__ as VERSION  # noqa: E402
+from assetmgr.build_info import write_module  # noqa: E402
+
+# The app has no .git folder: store the git commit and tag for Help → About.
+BUILD_HASH, BUILD_TAG = write_module()
+print(f"AssetMgr {VERSION}, build {BUILD_HASH} {BUILD_TAG}".rstrip())
 
 a = Analysis(
     [str(ROOT / "packaging" / "launcher.py")],

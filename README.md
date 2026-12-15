@@ -37,7 +37,7 @@ On Windows, use `.venv\Scripts\python` instead of `.venv/bin/python`.
 
 The build script works as follows:
 
-1. It builds the app with PyInstaller (`packaging/AssetMgr.spec`).
+1. It builds the app with PyInstaller (`packaging/AssetMgr.spec`). The spec stores the git commit hash and version tag for Help → About ([MANUAL.md](MANUAL.md#about-and-version-information)).
 2. It starts the built app without a window, as a smoke test (`ASSETMGR_SMOKE_TEST=1`).
 3. It reports success only if the smoke test passes.
 4. With `--package`, it makes the .dmg, .zip or .tar.gz file.

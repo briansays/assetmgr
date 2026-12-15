@@ -2,7 +2,7 @@
   "format": "assetmgr-db",
   "version": 1,
   "uid_prefix": "AM-",
-  "next_uid": 29,
+  "next_uid": 48,
   "columns": [
     {
       "key": "description",
@@ -172,8 +172,26 @@
         "description": "CPU: Xeon Gold 6430 (x2)",
         "vendor": "Intel",
         "part_number": "PK8071305120500",
-        "status": "Ordered"
-      }
+        "status": "Active"
+      },
+      "history": [
+        {
+          "at": "2026-12-14T23:24:50",
+          "by": "brian",
+          "what": "edit",
+          "field": "status",
+          "old": "Ordered",
+          "new": null
+        },
+        {
+          "at": "2026-12-14T23:32:03",
+          "by": "brian",
+          "what": "edit",
+          "field": "status",
+          "old": null,
+          "new": "Active"
+        }
+      ]
     },
     {
       "uid": "AM-00004",
@@ -183,8 +201,26 @@
         "description": "RAM: 512 GB DDR5 (16 x 32 GB)",
         "vendor": "Samsung",
         "part_number": "M321R4GA3BB6-CQK",
-        "status": "Ordered"
-      }
+        "status": "Active"
+      },
+      "history": [
+        {
+          "at": "2026-12-14T23:24:50",
+          "by": "brian",
+          "what": "edit",
+          "field": "status",
+          "old": "Ordered",
+          "new": null
+        },
+        {
+          "at": "2026-12-14T23:32:03",
+          "by": "brian",
+          "what": "edit",
+          "field": "status",
+          "old": null,
+          "new": "Active"
+        }
+      ]
     },
     {
       "uid": "AM-00005",
@@ -195,8 +231,26 @@
         "vendor": "NVIDIA",
         "part_number": "900-2G133-0080-000",
         "serial_number": "1654823001234",
-        "status": "Ordered"
-      }
+        "status": "Active"
+      },
+      "history": [
+        {
+          "at": "2026-12-14T23:24:50",
+          "by": "brian",
+          "what": "edit",
+          "field": "status",
+          "old": "Ordered",
+          "new": null
+        },
+        {
+          "at": "2026-12-14T23:32:03",
+          "by": "brian",
+          "what": "edit",
+          "field": "status",
+          "old": null,
+          "new": "Active"
+        }
+      ]
     },
     {
       "uid": "AM-00006",
@@ -299,34 +353,6 @@
         "item_type": "Hardware",
         "vendor": "Arista",
         "part_number": "SFP-25G-SR"
-      }
-    },
-    {
-      "uid": "AM-00020",
-      "parent": "AM-00001",
-      "values": {
-        "description": "Echostar"
-      }
-    },
-    {
-      "uid": "AM-00025",
-      "parent": "AM-00020",
-      "values": {
-        "description": "RAM"
-      }
-    },
-    {
-      "uid": "AM-00026",
-      "parent": "AM-00020",
-      "values": {
-        "description": "GPU"
-      }
-    },
-    {
-      "uid": "AM-00028",
-      "parent": "AM-00020",
-      "values": {
-        "description": "CPU"
       }
     },
     {

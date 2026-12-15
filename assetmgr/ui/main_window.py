@@ -24,7 +24,6 @@ from PySide6.QtWidgets import (
     QSizePolicy,
 )
 
-from .. import __version__
 from ..exporters import export_csv, export_xlsx
 from ..history import export_history_csv, export_history_xlsx
 from ..loans import (
@@ -56,6 +55,7 @@ from .labels import LabelsDialog
 from .lend_dialog import LendDialog
 from .report_dialog import ALL as REPORT_ALL, SELECTED as REPORT_SELECTED, ReportDialog
 from .totals_dialog import TotalsDialog
+from .about_dialog import AboutDialog
 from .backups_dialog import BackupsDialog
 from .import_dialog import ImportDialog
 from . import theme
@@ -1721,12 +1721,7 @@ class MainWindow(QMainWindow):
                              expiring_color=prefs.expiring_color))
 
     def about(self) -> None:
-        QMessageBox.about(
-            self, "About AssetMgr",
-            f"<b>AssetMgr {__version__}</b><p>Hardware and software configuration item "
-            "manager.</p><p>Databases are single JSON files (<code>.amdb</code>); column "
-            "definitions can be shared as <code>.amcols</code> files.</p>"
-            "<p>Icons: <a href='https://lucide.dev'>Lucide</a> (ISC license).</p>")
+        AboutDialog(self).exec()
 
     def show_alerted_items(self) -> None:
         """From a notification: show the window with only the items that need attention."""

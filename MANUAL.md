@@ -413,6 +413,24 @@ Select one or more rows, then select Asset → Hide. Hide is also in the toolbar
   - The SVG files and the license file are in `assetmgr/resources/icons/`.
   - AssetMgr changes the icon color for each theme.
 
+### About and version information
+
+Help → About AssetMgr shows the author's GitHub picture, the project path ([github.com/briansays/assetmgr](https://github.com/briansays/assetmgr)) and these values:
+
+- **Version:** the version number of AssetMgr, for example `0.1.0`. If the commit has a version tag, for example `v0.1.0`, the tag follows in parentheses.
+- **Build:** the short git commit hash, for example `f83bbb1`. If tracked files have changes that are not committed, AssetMgr adds `-dirty`. Without git information, the value is `unknown`.
+- **System**, **Python**, **Qt** and **openpyxl:** the versions that AssetMgr runs with.
+
+**Copy** copies the values, for example for a bug report.
+
+AssetMgr gets the build values from the first of these sources that has them:
+
+1. The environment variables `ASSETMGR_BUILD_HASH` and `ASSETMGR_BUILD_TAG`. Use them for a build without the `.git` folder.
+2. git, when AssetMgr runs from a git checkout. The values follow each commit.
+3. `assetmgr/_build_info.py`. The PyInstaller spec writes this file at each build of the standalone app, because the app has no `.git` folder. git ignores the file.
+
+The smoke test of the build script also shows the build value, for example "AssetMgr 0.1.0 (build f83bbb1) smoke test OK".
+
 ### Export
 
 - **CSV:** the export includes `Level` and `Parent UID` columns.
@@ -568,6 +586,7 @@ assetmgr/history.py           change history: describe, collect, filter, export 
 assetmgr/qrcode.py            QR code encoder for labels (no Qt)
 assetmgr/loans.py             loan columns and values (no Qt)
 assetmgr/totals.py            counts and sums by group (no Qt)
+assetmgr/build_info.py        git commit and version tag for About (no Qt)
 assetmgr/compare.py           differences between two databases (no Qt)
 assetmgr/report.py            HTML for a printed list of items (no Qt)
 assetmgr/alerts.py            expired items and overdue loans to notify about (no Qt)
@@ -589,10 +608,12 @@ assetmgr/ui/totals_dialog.py      Totals dialog
 assetmgr/ui/compare_dialog.py     Compare Databases window
 assetmgr/ui/report_dialog.py      Print List dialog: preview, print, PDF
 assetmgr/ui/notifier.py           tray icon and notifications
+assetmgr/ui/about_dialog.py       About window: picture, GitHub path, build
 assetmgr/ui/theme.py          palettes, fonts, accent/expiry colors, themed SVG icons
 assetmgr/ui/settings.py       AppSettings: user preferences saved with QSettings
 assetmgr/ui/preferences.py    Preferences window
 assetmgr/resources/icons/     Lucide SVGs + LICENSE-lucide.txt
+assetmgr/resources/github-avatar.png  the author's GitHub picture for About
 packaging/                    PyInstaller spec, build script, signing, icon generator
 packaging/windows/            Inno Setup installer script
 packaging/macos/              hardened-runtime entitlements

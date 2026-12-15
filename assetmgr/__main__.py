@@ -65,8 +65,9 @@ def main(argv: list[str] | None = None) -> int:
 
     if os.environ.get("ASSETMGR_SMOKE_TEST"):
         def done() -> None:
-            msg = (f"AssetMgr {__version__} smoke test OK: {len(win.model.db.items)} items, "
-                   f"{win.model.columnCount()} columns")
+            from .build_info import build_hash
+            msg = (f"AssetMgr {__version__} (build {build_hash()}) smoke test OK: "
+                   f"{len(win.model.db.items)} items, {win.model.columnCount()} columns")
             if sys.stdout is not None:
                 print(msg, flush=True)
             out = os.environ.get("ASSETMGR_SMOKE_TEST_OUT")
