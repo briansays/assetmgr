@@ -1,4 +1,4 @@
-# AssetMgr
+# AssetMgr: asset and attribute manager
 
 AssetMgr is a desktop app for Python 3.10 or later. It uses PySide6 (Qt) for the interface and openpyxl for Excel export.
 
