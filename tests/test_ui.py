@@ -109,7 +109,8 @@ def test_menus_and_theme(app):
     w = MainWindow()
     titles = [a.text().replace("&", "") for a in w.menuBar().actions()]
     assert titles == ["File", "Asset", "Help"]
-    asset_menu = w.menuBar().actions()[1].menu()
+    asset_menu = w.asset_menu
+    assert w.menuBar().actions()[1] is asset_menu.menuAction()
     in_menu = set(asset_menu.actions())
     toolbar = w.findChild(QToolBar)
     for a in toolbar.actions():
@@ -379,7 +380,11 @@ def test_real_drop_events_map_to_positions(app):
         mime.setData(MIME_TYPE, QByteArray(json.dumps(uids).encode()))
         args = (pt, Qt.DropAction.MoveAction, mime,
                 Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
-        mv = QDragMoveEvent(*args)
+        try:
+            mv = QDragMoveEvent(*args)
+        except TypeError:  # PySide6 < 6.9 accepts only a QPoint
+            args = (pt.toPoint(),) + args[1:]
+            mv = QDragMoveEvent(*args)
         mv.source = lambda: view  # synthetic events have no drag source
         view.dragMoveEvent(mv)
         accepted = mv.isAccepted()

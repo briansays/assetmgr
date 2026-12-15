@@ -3,6 +3,8 @@
 Environment:
   ASSETMGR_SMOKE_TEST=1   start, open the window, then quit after a moment with
                           exit code 0 (used to check a packaged build works).
+  ASSETMGR_SMOKE_TEST_OUT=<file>  also write the smoke-test result to this file.
+                          A windowed Windows .exe has no stdout to capture.
 """
 
 from __future__ import annotations
@@ -63,8 +65,13 @@ def main(argv: list[str] | None = None) -> int:
 
     if os.environ.get("ASSETMGR_SMOKE_TEST"):
         def done() -> None:
-            print(f"AssetMgr {__version__} smoke test OK: {len(win.model.db.items)} items, "
-                  f"{win.model.columnCount()} columns", flush=True)
+            msg = (f"AssetMgr {__version__} smoke test OK: {len(win.model.db.items)} items, "
+                   f"{win.model.columnCount()} columns")
+            if sys.stdout is not None:
+                print(msg, flush=True)
+            out = os.environ.get("ASSETMGR_SMOKE_TEST_OUT")
+            if out:
+                Path(out).write_text(msg + "\n", encoding="utf-8")
             win.setWindowModified(False)
             app.quit()
         QTimer.singleShot(1500, done)

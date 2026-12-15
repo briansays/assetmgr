@@ -4,6 +4,7 @@ Writes:
   assetmgr/resources/app-icon.png   1024 px, used as the window icon
   packaging/AssetMgr.icns           macOS (needs `iconutil`, macOS only)
   packaging/AssetMgr.ico            Windows
+  packaging/linux/assetmgr.png      Linux, 256 px (application menu and file icon)
 
 Run:  python packaging/make_icon.py
 """
@@ -56,6 +57,11 @@ def main() -> int:
     png = ROOT / "assetmgr" / "resources" / "app-icon.png"
     render(1024).save(str(png))
     print("wrote", png.relative_to(ROOT))
+
+    linux = ROOT / "packaging" / "linux" / "assetmgr.png"
+    linux.parent.mkdir(exist_ok=True)
+    render(256).save(str(linux))
+    print("wrote", linux.relative_to(ROOT))
 
     ico = ROOT / "packaging" / "AssetMgr.ico"
     if render(256).save(str(ico), "ICO"):

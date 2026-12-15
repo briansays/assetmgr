@@ -219,26 +219,69 @@ On macOS, Ctrl means ⌘.
 
 ## Standalone app
 
+Build the app on each operating system that you want to supply it for. PyInstaller does not cross-compile.
+
 ```bash
 .venv/bin/pip install -e '.[build]'
-.venv/bin/python packaging/build.py          # macOS: dist/AssetMgr.app   Windows/Linux: dist/AssetMgr/
-.venv/bin/python packaging/build.py --dmg    # macOS: also dist/AssetMgr-<version>.dmg
+.venv/bin/python packaging/build.py              # build the app
+.venv/bin/python packaging/build.py --package    # build the app and a file to hand out
+.venv/bin/python packaging/build.py --onefile    # Windows and Linux: one executable file
 ```
+
+On Windows, use `.venv\Scripts\python` instead of `.venv/bin/python`.
+
+| System | `build.py` | `--onefile` | `--package` |
+|---|---|---|---|
+| macOS | `dist/AssetMgr.app` | not available | `dist/AssetMgr-<version>.dmg` |
+| Windows | `dist/AssetMgr/AssetMgr.exe` | `dist/AssetMgr.exe` | `dist/AssetMgr-<version>-windows-<arch>.zip` |
+| Linux | `dist/AssetMgr/AssetMgr` | `dist/AssetMgr` | `dist/AssetMgr-<version>-linux-<arch>.tar.gz` |
 
 The build script works as follows:
 
 1. It builds the app with PyInstaller (`packaging/AssetMgr.spec`).
 2. It starts the built app without a window, as a smoke test (`ASSETMGR_SMOKE_TEST=1`).
 3. It reports success only if the smoke test passes.
+4. With `--package`, it makes the .dmg, .zip or .tar.gz file.
 
-PyInstaller does not cross-compile. Build the app on each operating system that you want to supply it for. On macOS, the app is about 97 MB, and the .dmg is about 40 MB.
+With `--onefile --package`, the .zip or .tar.gz name ends in `-onefile`.
+
+On macOS, the app is about 97 MB, and the .dmg is about 41 MB.
+
+A one-file build is easier to copy, but it starts more slowly. Each time it starts, it unpacks itself to a temporary folder.
+
+### macOS
 
 - The app registers the `.amdb` file type. To open a database, double-click it or drop it on the Dock icon.
 - If the theme is *System*, the app follows macOS light and dark mode.
-- `packaging/make_icon.py` makes the app icon (Lucide "boxes"). To change the icon, edit this script and run it again.
 - The macOS build has only an ad-hoc signature. On other Macs, Gatekeeper blocks the app until one of these occurs:
   - The user right-clicks the app and selects Open.
   - You sign the app with a Developer ID and notarize it (`codesign` and `xcrun notarytool`).
+
+### Windows
+
+- The .exe has the AssetMgr icon. Its Properties → Details tab shows the product name and version.
+- The build has no signature. Windows SmartScreen can show a warning the first time a user starts it. To prevent the warning, sign the .exe with a code-signing certificate (`signtool`).
+- The build does not register the `.amdb` file type. To open a database, start AssetMgr and use File → Open. You can also drop the `.amdb` file on `AssetMgr.exe`.
+
+### Linux
+
+- The folder or archive contains `install.sh`. This script adds AssetMgr to the application menu and opens `.amdb` files with AssetMgr. It installs for the current user only, and it does not need root.
+  - Run `./install.sh` in the folder where you unpacked AssetMgr.
+  - If you move the folder, run `install.sh` again from the new place.
+  - To remove the menu entry, run `./install.sh --uninstall`.
+- Build on the oldest Linux release that you want to support. The app needs a glibc version that is the same as, or newer than, the glibc on the build system.
+- Qt needs some system libraries. Most desktop systems already have them. On a minimal Debian or Ubuntu system, install them with this command:
+
+  ```bash
+  sudo apt install libegl1 libgl1 libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 libxcb-xkb1 libxkbcommon-x11-0
+  ```
+
+  We tested the build on Debian 12 (arm64), in headless mode and on X11. On a Wayland desktop, Qt uses XWayland.
+- On Linux, the folder build is about 150 MB, and each archive is about 58 MB.
+
+### App icon
+
+`packaging/make_icon.py` makes the app icon (Lucide "boxes") for all three systems. To change the icon, edit this script and run it again.
 
 ## File format
 

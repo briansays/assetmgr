@@ -289,13 +289,18 @@ class MainWindow(QMainWindow):
         self.appearance_menu = QMenu("&Appearance", self)
         fill(self.appearance_menu, [*self.theme_actions.values(), None, self.a_toggle_theme])
 
-        fill(mb.addMenu("&File"), [
+        # Keep the menus as attributes. With PySide6 6.8, QAction.menu() can
+        # return a stale wrapper, so look menus up here rather than through it.
+        self.file_menu = mb.addMenu("&File")
+        self.asset_menu = mb.addMenu("&Asset")
+        self.help_menu = mb.addMenu("&Help")
+        fill(self.file_menu, [
             self.a_new, self.a_open, None, self.a_save, self.a_save_as, None,
             self.a_export_csv, self.a_export_xlsx, None,
             self.a_import, None,
             self.a_import_cols, self.a_export_cols, None,
             self.appearance_menu, self.a_prefs, None, self.a_quit])
-        fill(mb.addMenu("&Asset"), [
+        fill(self.asset_menu, [
             self.a_undo, self.a_redo, None,
             self.a_add, self.a_add_sub, self.a_dup, self.a_delete, None,
             self.a_hide, self.a_unhide, self.a_unhide_all, self.a_show_hidden, None,
@@ -304,7 +309,7 @@ class MainWindow(QMainWindow):
             self.a_find, self.a_expiring, None,
             self.a_sort_apply, self.a_sort_clear, None,
             self.a_details, self.a_columns])
-        fill(mb.addMenu("&Help"), [self.a_about])
+        fill(self.help_menu, [self.a_about])
 
         tb = QToolBar("Main")
         tb.setObjectName("main_toolbar")
