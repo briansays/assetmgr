@@ -14,6 +14,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import stat
 import tempfile
 from collections import Counter
@@ -789,3 +790,68 @@ def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
         except FileNotFoundError:
             pass
         raise
+
+
+# --------------------------------------------------------------------- backups
+def backup_dir(path: str | os.PathLike[str]) -> Path:
+    """The folder next to a database that holds its backups: "<name> backups"."""
+    path = Path(path)
+    return path.parent / f"{path.stem} backups"
+
+
+def list_backups(path: str | os.PathLike[str]) -> list[Path]:
+    """Backups of ``path``, newest first."""
+    d = backup_dir(path)
+    stem = Path(path).stem
+    if not d.is_dir():
+        return []
+    found = [p for p in d.iterdir()
+             if p.is_file() and p.suffix == Path(path).suffix and p.name.startswith(stem + " ")]
+    return sorted(found, key=lambda p: p.name, reverse=True)
+
+
+def make_backup(path: str | os.PathLike[str], keep: int) -> Path | None:
+    """Copy the database file at ``path`` into its backup folder before a save.
+
+    The backup's name has the time that the file was saved, so it tells you
+    which version it holds. A file that is the same as the newest backup is
+    not copied again. Only the newest ``keep`` backups stay; ``keep`` 0 turns
+    backups off. Returns the new backup, or None.
+    """
+    path = Path(path)
+    if keep <= 0 or not path.is_file():
+        return None
+    data = path.read_bytes()
+    existing = list_backups(path)
+    made = None
+    if not existing or existing[0].read_bytes() != data:
+        stamp = dt.datetime.fromtimestamp(path.stat().st_mtime).strftime("%Y-%m-%d %H-%M-%S")
+        d = backup_dir(path)
+        d.mkdir(exist_ok=True)
+        target = d / f"{path.stem} {stamp}{path.suffix}"
+        n = 2
+        while target.exists():
+            target = d / f"{path.stem} {stamp}_{n}{path.suffix}"
+            n += 1
+        tmp = target.with_name(target.name + ".tmp")
+        tmp.write_bytes(data)
+        shutil.copystat(path, tmp)
+        os.replace(tmp, target)
+        made = target
+    for old in list_backups(path)[keep:]:
+        try:
+            old.unlink()
+        except OSError:
+            pass
+    return made
+
+
+def backup_time(backup: Path) -> dt.datetime | None:
+    """The save time in a backup's name."""
+    m = re.search(r"(\d{4}-\d\d-\d\d \d\d-\d\d-\d\d)(?:_\d+)?$", backup.stem)
+    if not m:
+        return None
+    try:
+        return dt.datetime.strptime(m.group(1), "%Y-%m-%d %H-%M-%S")
+    except ValueError:
+        return None

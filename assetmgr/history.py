@@ -61,6 +61,18 @@ def describe_change(db, e: dict[str, Any]) -> str:
              "embed": f"Embedded a copy of {name}"}
     if what in files:
         return files[what]
+    if what == "lend":
+        text = f"Lent to {e.get('to')}"
+        if e.get("due"):
+            text += f", due {e.get('due')}"
+        if e.get("note"):
+            text += f" ({e.get('note')})"
+        return text
+    if what == "return":
+        text = f"Returned by {e.get('by_person')}" if e.get("by_person") else "Returned"
+        if e.get("note"):
+            text += f" ({e.get('note')})"
+        return text
     if what == "merge":
         src = f"{e.get('source')} “{e.get('source_name')}”" if e.get("source_name") \
             else str(e.get("source"))

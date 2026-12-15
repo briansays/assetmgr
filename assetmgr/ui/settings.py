@@ -18,6 +18,7 @@ TOOLBAR_STYLES = {
 
 FONT_SIZE_RANGE = (7, 32)
 WARNING_DAYS_RANGE = (1, 365)
+BACKUPS_RANGE = (0, 100)
 
 
 @dataclass
@@ -41,6 +42,7 @@ class AppSettings:
     autocomplete_anywhere: bool = False  # match inside the text, not only its start
     # Change history
     history_name: str = ""  # who made a change; "" = the login name
+    backups_keep: int = 10  # backups of a database kept on save; 0 = off
 
     def copy(self, **changes) -> "AppSettings":
         return replace(self, **changes)
@@ -87,6 +89,7 @@ class AppSettings:
         if s.font_size:
             s.font_size = max(FONT_SIZE_RANGE[0], min(FONT_SIZE_RANGE[1], s.font_size))
         s.history_name = str(s.history_name).strip()[:80]
+        s.backups_keep = max(BACKUPS_RANGE[0], min(BACKUPS_RANGE[1], int(s.backups_keep)))
         s.expiry_warning_days = max(WARNING_DAYS_RANGE[0],
                                     min(WARNING_DAYS_RANGE[1], s.expiry_warning_days))
         return s

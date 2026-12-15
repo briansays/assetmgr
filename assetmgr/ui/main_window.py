@@ -27,14 +27,34 @@ from PySide6.QtWidgets import (
 from .. import __version__
 from ..exporters import export_csv, export_xlsx
 from ..history import export_history_csv, export_history_xlsx
+from ..loans import (
+    LOAN_DUE,
+    LOANED_ON,
+    LOANED_TO,
+    borrowers,
+    is_on_loan,
+    loan_values,
+    missing_loan_columns,
+)
 from ..importers import ImportError_, apply_plan, read_table
 from ..clipboard import cell_text, header_mapping, is_writable, parse_cell, parse_tsv, to_tsv
-from ..model import COLUMNS_SUFFIX, DB_SUFFIX, UID_KEY, Database, DatabaseError, sorted_uids
+from ..model import (
+    COLUMNS_SUFFIX,
+    DB_SUFFIX,
+    UID_KEY,
+    Database,
+    DatabaseError,
+    make_backup,
+    sorted_uids,
+)
 from .columns_dialog import ColumnsDialog
 from .detail_panel import DetailPanel
 from .duplicates_dialog import DuplicatesDialog
 from .history_dialog import HistoryDialog
 from .labels import LabelsDialog
+from .lend_dialog import LendDialog
+from .totals_dialog import TotalsDialog
+from .backups_dialog import BackupsDialog
 from .import_dialog import ImportDialog
 from . import theme
 from .delegate import AssetDelegate
@@ -185,6 +205,8 @@ class MainWindow(QMainWindow):
                                 "Open an asset database", icon="folder-open", icon_text="Open")
         self.a_save = self._act("&Save", self.save, K.Save, "Save the database", icon="save")
         self.a_save_as = self._act("Save &As…", self.save_as, K.SaveAs)
+        self.a_restore = self._act("&Restore Backup…", self.restore_backup,
+                                   tip="Go back to an earlier saved version of this database")
         self.a_export_csv = self._act("Export to &CSV…", self.export_csv, icon="file-down")
         self.a_export_xlsx = self._act("Export to &Excel…", self.export_xlsx,
                                        icon="file-spreadsheet")
@@ -246,6 +268,13 @@ class MainWindow(QMainWindow):
                                   "Expand every item", icon="unfold-vertical")
         self.a_collapse = self._act("&Collapse All", self.collapse_all, "Ctrl+Shift+C",
                                     "Collapse every item", icon="fold-vertical")
+        self.a_totals = self._act("&Totals…", self.show_totals, "Ctrl+Shift+T",
+                                  "Count items and add up costs, by location, status or "
+                                  "another column")
+        self.a_lend = self._act("&Lend…", self.lend_items, "Ctrl+L",
+                                "Record who has the selected items and when they are due back")
+        self.a_return = self._act("&Return", self.return_items, "Ctrl+Shift+L",
+                                  "Record that the selected items came back")
         self.a_labels = self._act("Print &Labels…", self.print_labels, "Ctrl+P",
                                   "Print labels with a QR code for the selected items",
                                   icon="qr-code")
@@ -331,7 +360,7 @@ class MainWindow(QMainWindow):
         self.asset_menu = mb.addMenu("&Asset")
         self.help_menu = mb.addMenu("&Help")
         fill(self.file_menu, [
-            self.a_new, self.a_open, None, self.a_save, self.a_save_as, None,
+            self.a_new, self.a_open, None, self.a_save, self.a_save_as, self.a_restore, None,
             self.a_export_csv, self.a_export_xlsx, None,
             self.a_import, None,
             self.a_labels, None,
@@ -342,9 +371,10 @@ class MainWindow(QMainWindow):
             self.a_add, self.a_add_sub, self.a_dup, self.a_delete, None,
             self.a_copy, self.a_copy_rows, self.a_paste, self.a_paste_new, None,
             self.a_hide, self.a_unhide, self.a_unhide_all, self.a_show_hidden, None,
+            self.a_lend, self.a_return, None,
             self.a_up, self.a_down, self.a_indent, self.a_outdent, None,
             self.a_expand, self.a_collapse, None,
-            self.a_find, self.a_expiring, self.a_dups, self.a_history, None,
+            self.a_find, self.a_expiring, self.a_dups, self.a_history, self.a_totals, None,
             self.a_sort_apply, self.a_sort_clear, None,
             self.a_details, self.a_columns])
         fill(self.help_menu, [self.a_about])
@@ -427,6 +457,68 @@ class MainWindow(QMainWindow):
         rows = self.view.selectionModel().selectedRows(0)
         uids = [self.model.uid_for(self.proxy.mapToSource(r)) for r in rows]
         return [u for u in uids if u]
+
+    # =============================================================== totals
+    def show_totals(self) -> None:
+        def shown() -> list[str]:
+            return [u for u in self.model.db.items
+                    if self.proxy.mapFromSource(self.model.index_for(u)).isValid()]
+        TotalsDialog(self.model, shown, self).exec()
+
+    # ================================================================ loans
+    def lend_items(self) -> None:
+        uids = self._selected_in_view_order()
+        if not uids:
+            return
+        db = self.model.db
+        on_loan = sum(is_on_loan(db.items[u]) for u in uids)
+        dlg = LendDialog(len(uids), borrowers(db), on_loan, self)
+        if not dlg.exec():
+            return
+        to, due, note = dlg.values()
+        values = loan_values(to, due)
+        missing = missing_loan_columns(db)
+
+        def run():
+            if missing:
+                self.model.change_columns(lambda: [db.add_column(c) for c in missing])
+            for u in uids:
+                for key, v in values.items():
+                    self.model.set_value(u, key, v, note=False)
+                details = {"to": to, "due": values[LOAN_DUE]}
+                if note:
+                    details["note"] = note
+                self.model.note(u, "lend", **details)
+
+        n = len(uids)
+        self._do(f"Lend {n} Item{'s' if n != 1 else ''}", run)
+        if missing:
+            self._apply_column_widths()
+            self._apply_sort()
+            self._restore_expanded(self._expanded_known)
+        self._select_many(uids)
+        due_text = f", due {values[LOAN_DUE]}" if due else ""
+        self.statusBar().showMessage(f"Lent {n} item{'s' if n != 1 else ''} to {to}{due_text}.",
+                                     6000)
+
+    def return_items(self) -> None:
+        db = self.model.db
+        uids = [u for u in self._selected_in_view_order() if is_on_loan(db.items[u])]
+        if not uids:
+            return
+
+        def run():
+            for u in uids:
+                who = db.items[u].values.get(LOANED_TO)
+                for key in (LOANED_TO, LOANED_ON, LOAN_DUE):
+                    if db.column(key):
+                        self.model.set_value(u, key, None, note=False)
+                self.model.note(u, "return", by_person=who)
+
+        n = len(uids)
+        self._do(f"Return {n} Item{'s' if n != 1 else ''}", run)
+        self._update_actions()
+        self.statusBar().showMessage(f"Returned {n} item{'s' if n != 1 else ''}.", 5000)
 
     # =============================================================== labels
     def print_labels(self) -> None:
@@ -747,6 +839,9 @@ class MainWindow(QMainWindow):
             a.setEnabled(uid is not None)
         self.a_delete.setEnabled(sel)
         self.a_labels.setEnabled(sel)
+        self.a_lend.setEnabled(sel)
+        self.a_return.setEnabled(any(is_on_loan(db.items[u]) for u in self._selected_uids()
+                                     if u in db.items))
         self.a_copy.setEnabled(uid is not None)
         self.a_copy_rows.setEnabled(sel)
         self.a_paste.setEnabled(uid is not None)
@@ -893,7 +988,7 @@ class MainWindow(QMainWindow):
                   self.a_add, self.a_add_sub, self.a_dup, self.a_delete, None,
                   self.a_copy, self.a_copy_rows, self.a_paste, self.a_paste_new, None,
                   self.a_hide, self.a_unhide, None,
-                  self.a_labels, None,
+                  self.a_lend, self.a_return, self.a_labels, None,
                   self.a_up, self.a_down, self.a_indent, self.a_outdent):
             if a is None:
                 m.addSeparator()
@@ -1438,6 +1533,15 @@ class MainWindow(QMainWindow):
 
     def _write(self, path: Path) -> bool:
         try:
+            make_backup(path, self.theme.settings.backups_keep)
+        except OSError as e:
+            if QMessageBox.warning(
+                    self, "Save", f"Could not make a backup of {path}:\n{e}\n\n"
+                    "Save without a backup?",
+                    QMessageBox.StandardButton.Save | QMessageBox.StandardButton.Cancel) \
+                    != QMessageBox.StandardButton.Save:
+                return False
+        try:
             self.model.db.save(path)
         except OSError as e:
             QMessageBox.critical(self, "Save", f"Could not save {path}:\n{e}")
@@ -1446,6 +1550,27 @@ class MainWindow(QMainWindow):
         self.settings.setValue("last_file", str(path))
         self.statusBar().showMessage(f"Saved {path}", 4000)
         return True
+
+    def restore_backup(self) -> None:
+        if self.path is None:
+            QMessageBox.information(self, "Restore Backup",
+                                    "This database has no file yet, so it has no backups.")
+            return
+        dlg = BackupsDialog(self.path, self.theme.settings.backups_keep, self)
+        if not dlg.exec() or dlg.chosen is None:
+            return
+        try:
+            db = Database.load(dlg.chosen)
+        except (OSError, ValueError, KeyError, DatabaseError) as e:
+            QMessageBox.critical(self, "Restore Backup", f"Could not open {dlg.chosen}:\n{e}")
+            return
+        self.model.set_database(db)
+        self._apply_column_widths()
+        self.view.expandToDepth(0)
+        self._untracked_change()
+        self.statusBar().showMessage(
+            f"Restored the backup from {dlg.chosen_label}. Save to keep it; "
+            "the save makes a backup of the current file first.", 10000)
 
     def _export(self, title: str, suffix: str, filt: str, fn_export) -> None:
         fn = self._save_name(title, suffix, filt)

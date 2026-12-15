@@ -190,6 +190,30 @@ Paste as New Items uses these rules:
 
 Copy and paste use tab-separated text, so they work with Excel, Google Sheets and Numbers. Numbers keep all their digits. AssetMgr accepts thousands separators such as "1,200.50". Dates must use the ISO format `YYYY-MM-DD`.
 
+### Lending items
+
+To record that a person has items, select the items, then select Asset → Lend… (Ctrl+L). Type the name of the person. AssetMgr suggests the names of people who borrowed items before. Set the date when the items must come back, or clear **Due back** for no due date. A note is optional. AssetMgr writes it in the history.
+
+- The first loan adds three columns: **Loaned To**, **Loaned On** and **Loan Due**. You can hide or move these columns as usual.
+- **Loan Due** shows expiration colors. A loan that is past its due date shows as expired, and the Expiring filter shows it.
+- To find the items that a person has, type the name in the search box.
+- When items come back, select them, then select Asset → Return (Ctrl+Shift+L). AssetMgr clears the three loan fields.
+- The history records each loan and each return as one entry, for example "Lent to Dana, due 2027-01-10".
+- A loan or a return is one undo step. If you lend an item that is on loan, the new loan replaces the old loan.
+
+### Totals
+
+Asset → Totals… (Ctrl+Shift+T) counts the items in each group, and adds up the number columns, for example the cost.
+
+- **Group by** selects the column that makes the groups, for example Location or Status. Values that differ only in case or spaces are in the same group. The items with an empty value are in the "(empty)" group.
+- **Count** selects the items to count. A parent and its parts can both have a cost, so select one level to count each cost only once:
+  - **All items**
+  - **Top-level items only**
+  - **Items with no sub-items**
+- **Only the items that the table shows** uses the search box, the Expiring filter and the hidden items setting.
+- **Add up** selects the number columns to add.
+- Click a column header to sort the table. **Copy** copies the table, so that you can paste it into a spreadsheet.
+
 ### Labels with QR codes
 
 To print labels for items, select the items, then select File → Print Labels… (Ctrl+P). The command is also in the right-click menu.
@@ -204,6 +228,18 @@ Each label shows a QR code, the UID and the description. You can also add up to 
 When you print on a sheet, set the printer to "Actual size" or 100% scale. Otherwise the labels do not align with the sheet.
 
 To find an item from its label, scan the QR code into the search box. A handheld scanner types the UID and presses Enter. AssetMgr then selects the item and clears the search box for the next scan. If the item is hidden, AssetMgr also shows the hidden items. You can also type a UID and press Enter.
+
+### Backups
+
+Before each save, AssetMgr copies the file into a folder next to it. For `lab.amdb`, the folder is `lab backups`. The name of each copy has the time when you saved that version, for example `lab 2026-12-14 21-05-00.amdb`.
+
+- AssetMgr keeps the newest 10 copies. To change the number, set *Keep when saving* in Preferences → General. Set it to 0 (Off) to stop backups.
+- If the file did not change since the newest copy, AssetMgr does not make a new copy.
+- If AssetMgr cannot make a copy, it asks before it saves without one.
+
+To go back to an earlier version, select File → Restore Backup…. Select a copy, then click **Restore**. **Show Folder** opens the backup folder.
+
+AssetMgr puts the backup in the window, but the file does not change until you save. When you save, AssetMgr first makes a copy of the current file, so you can go back again.
 
 ### Undo and redo
 
@@ -299,6 +335,7 @@ Select one or more rows, then select Asset → Hide. Hide is also in the toolbar
     - the number of days that counts as "expiring soon" (default 30)
     - the autocomplete settings
     - the name in the change history
+    - the number of backups to keep when you save
   - *Restore Defaults* resets all preferences.
 - **Icons:** the icons come from [Lucide](https://lucide.dev). The ISC license permits any use.
   - The SVG files and the license file are in `assetmgr/resources/icons/`.
@@ -333,6 +370,8 @@ Select one or more rows, then select Asset → Hide. Hide is also in the toolbar
 | Find duplicates | Ctrl+Shift+F |
 | Change history (all items) | Ctrl+Shift+Y |
 | Print labels | Ctrl+P |
+| Lend / return | Ctrl+L / Ctrl+Shift+L |
+| Totals | Ctrl+Shift+T |
 
 On macOS, Ctrl means ⌘.
 
@@ -443,6 +482,7 @@ A database is one JSON file (`.amdb`). It contains the column definitions and a 
 - Dates use the ISO format `YYYY-MM-DD`.
 - `history` is optional. Its entries are in time order, oldest first. Each entry has `at` (the time), `by` (the name) and `what` (the type of change), plus the details of the change.
 - A save is atomic. AssetMgr writes a temporary file, then renames it.
+- Backups are copies of the file in the folder "<name> backups" next to it.
 
 ## Layout
 
@@ -453,6 +493,8 @@ assetmgr/importers.py         CSV / Excel import: read, map columns, plan, apply
 assetmgr/clipboard.py         copy and paste text: tab-separated cells, header detection (no Qt)
 assetmgr/history.py           change history: describe, collect, filter, export (no Qt)
 assetmgr/qrcode.py            QR code encoder for labels (no Qt)
+assetmgr/loans.py             loan columns and values (no Qt)
+assetmgr/totals.py            counts and sums by group (no Qt)
 assetmgr/ui/tree_model.py     QAbstractItemModel + search/expiry filter proxy
 assetmgr/ui/tree_view.py      tree view with drag-and-drop reorder/nest
 assetmgr/ui/undo.py           undo/redo: records the primitive steps of each action
@@ -465,6 +507,9 @@ assetmgr/ui/import_dialog.py  column mapping and preview for imports
 assetmgr/ui/duplicates_dialog.py  Find Duplicates dialog
 assetmgr/ui/history_dialog.py     Change History window
 assetmgr/ui/labels.py             label layouts, drawing, Print Labels dialog
+assetmgr/ui/backups_dialog.py     Restore Backup dialog
+assetmgr/ui/lend_dialog.py        Lend dialog
+assetmgr/ui/totals_dialog.py      Totals dialog
 assetmgr/ui/theme.py          palettes, fonts, accent/expiry colors, themed SVG icons
 assetmgr/ui/settings.py       AppSettings: user preferences saved with QSettings
 assetmgr/ui/preferences.py    Preferences window
@@ -477,6 +522,6 @@ packaging/linux/              install.sh and icon for the Linux menu
 
 ## Next ideas
 
-- Keep backup copies of the database when you save, and restore a backup.
-- Lend items to people: record who has an item, and when it must come back.
-- Show totals, for example the cost of the items in each location or status.
+- Show a desktop notification when items expire or loans are overdue.
+- Compare two databases, for example two backups, and show what changed.
+- Print a list of items, or save it as a PDF report.

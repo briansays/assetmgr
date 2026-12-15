@@ -24,7 +24,13 @@ from PySide6.QtWidgets import (
 )
 
 from .tree_model import _login_name
-from .settings import FONT_SIZE_RANGE, TOOLBAR_STYLES, WARNING_DAYS_RANGE, AppSettings
+from .settings import (
+    BACKUPS_RANGE,
+    FONT_SIZE_RANGE,
+    TOOLBAR_STYLES,
+    WARNING_DAYS_RANGE,
+    AppSettings,
+)
 from .theme import system_font
 
 _FALLBACK_FAMILIES = ("SF Pro Text", "SF Pro", "Helvetica Neue", "Segoe UI", "Noto Sans",
@@ -216,6 +222,14 @@ class PreferencesDialog(QDialog):
         self.history_name_edit.setToolTip(
             "The name that the change history shows for your changes. "
             "Leave it empty to use your login name.")
+        self.backups_spin = QSpinBox()
+        self.backups_spin.setRange(*BACKUPS_RANGE)
+        self.backups_spin.setSpecialValueText("Off")
+        self.backups_spin.setSuffix(" backups")
+        self.backups_spin.setMaximumWidth(140)
+        self.backups_spin.setToolTip(
+            "Before each save, copy the file into a \u201c<name> backups\u201d folder next "
+            "to it, and keep this many of the newest copies")
         self.warning_spin = QSpinBox()
         self.warning_spin.setRange(*WARNING_DAYS_RANGE)
         self.warning_spin.setSuffix(" days")
@@ -226,6 +240,7 @@ class PreferencesDialog(QDialog):
         form.addRow("", self.anywhere_check)
         form.addRow("Warn before expiration:", self.warning_spin)
         form.addRow("Name in change history:", self.history_name_edit)
+        form.addRow("Keep when saving:", self.backups_spin)
         w = QWidget()
         lay = QVBoxLayout(w)
         lay.addLayout(form)
@@ -248,6 +263,7 @@ class PreferencesDialog(QDialog):
         self.autocomplete_check.setChecked(s.autocomplete)
         self.anywhere_check.setChecked(s.autocomplete_anywhere)
         self.history_name_edit.setText(s.history_name)
+        self.backups_spin.setValue(s.backups_keep)
         self.anywhere_check.setEnabled(s.autocomplete)
         self.warning_spin.setValue(s.expiry_warning_days)
         self._update_font_enabled()
@@ -271,6 +287,7 @@ class PreferencesDialog(QDialog):
             autocomplete=self.autocomplete_check.isChecked(),
             autocomplete_anywhere=self.anywhere_check.isChecked(),
             history_name=self.history_name_edit.text().strip(),
+            backups_keep=self.backups_spin.value(),
         )
 
     def _update_font_enabled(self) -> None:

@@ -287,13 +287,20 @@ class AssetTreeModel(QAbstractItemModel):
             self.set_value(uid, col.key, new)
         return True
 
-    def set_value(self, uid: str, key: str, value: Any) -> None:
+    def set_value(self, uid: str, key: str, value: Any, note: bool = True) -> None:
+        """Set a field. ``note=False`` leaves out the history entry, for a
+        caller that adds its own (for example a loan)."""
         old = self._db.items[uid].values.get(key)
         self._set_value(uid, key, value)
         new = self._db.items[uid].values.get(key)
         if new != old:
             self._record(("value", uid, key, old, new))
-            self._note(uid, "edit", field=key, old=old, new=new)
+            if note:
+                self._note(uid, "edit", field=key, old=old, new=new)
+
+    def note(self, uid: str, what: str, **details: Any) -> None:
+        """Add a change-history entry (part of the current undo step)."""
+        self._note(uid, what, **details)
 
     def add_item(self, parent_uid: str | None, row: int | None = None,
                  values: dict[str, Any] | None = None, uid: str | None = None) -> QModelIndex:
