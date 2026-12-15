@@ -34,6 +34,22 @@ This manual describes how to use AssetMgr and how it works. [README.md](README.m
   - The status bar shows the counts. The *Expiring only* toggle shows only those items.
 - **Search:** search looks in all columns. All items above a matching item in the tree stay visible.
 
+### Notifications
+
+AssetMgr tells you when items expired, when items expire soon and when loans are overdue. It does this once a day for each database:
+
+- when you open the database
+- when the date changes while the database is open
+
+The notification shows the counts and the names of up to 3 items, for example "lab.amdb: 1 expired, 1 overdue loan". The status bar shows the same text.
+
+- An overdue loan is an item on loan with a **Loan Due** date before today. The notification shows it as a loan, not as an expired item.
+- Hidden items do not count.
+- While items need attention, an icon shows in the system tray. On macOS, the icon is in the menu bar. Put the pointer on the icon to see the counts.
+- Click the notification or the icon to show the window with the *Expiring only* filter on.
+- AssetMgr can notify you only while it runs. A database that has no file yet gets no notifications.
+- To stop notifications, clear *Notify me about expired items and overdue loans* in Preferences → General.
+
 ### Find duplicates
 
 Asset → Find Duplicates… (⇧⌘F) finds items that have the same values, for example the same serial number.
@@ -229,6 +245,27 @@ When you print on a sheet, set the printer to "Actual size" or 100% scale. Other
 
 To find an item from its label, scan the QR code into the search box. A handheld scanner types the UID and presses Enter. AssetMgr then selects the item and clears the search box for the next scan. If the item is hidden, AssetMgr also shows the hidden items. You can also type a UID and press Enter.
 
+### Print a list
+
+To print a list of items, select File → Print List… (Ctrl+Shift+P). You can also save the list as a PDF file.
+
+- **Title** shows at the top of the first page. At the start, it is the name of the database.
+- **Items** selects the items to print:
+  - **The items that the table shows:** the search box, the *Expiring only* filter, the hidden items setting and the sort order apply. AssetMgr prints the sub-items of collapsed rows too.
+  - **The selected items**
+  - **All items, also hidden items:** in the saved order.
+- **Columns** selects the columns. At the start, AssetMgr selects the columns that the table shows. Drag a column to change the order.
+- **Paper**, **Orientation** and **Text size** set the page. At the start, the orientation is Landscape if there are more than 5 columns.
+- The preview shows one page. Use the arrow buttons to show the other pages.
+
+The list has these features:
+
+- Under the title: the date, the number of items, and the filter or the sort order that applies.
+- Sub-items are indented below their parent. Hidden items are in italics.
+- Dates in columns that track expiration have the expired and expiring colors. A legend explains the colors.
+- The header row shows again at the top of each page. Each page has a page number.
+- Multi-line text, such as Notes, prints in full.
+
 ### Backups
 
 Before each save, AssetMgr copies the file into a folder next to it. For `lab.amdb`, the folder is `lab backups`. The name of each copy has the time when you saved that version, for example `lab 2026-12-14 21-05-00.amdb`.
@@ -240,6 +277,40 @@ Before each save, AssetMgr copies the file into a folder next to it. For `lab.am
 To go back to an earlier version, select File → Restore Backup…. Select a copy, then click **Restore**. **Show Folder** opens the backup folder.
 
 AssetMgr puts the backup in the window, but the file does not change until you save. When you save, AssetMgr first makes a copy of the current file, so you can go back again.
+
+To see what changed since a backup, select the backup, then click **Compare**. See [Compare two databases](#compare-two-databases).
+
+### Compare two databases
+
+File → Compare With shows the differences between the window and a database file. Select one of these files:
+
+- **Saved File:** the file of this database. The result shows the changes that you did not save yet.
+- **Backup…:** a backup of this database. The **Compare** button in File → Restore Backup… does the same.
+- **Other Database…:** any `.amdb` file, for example a copy that another person changed.
+
+At the start, the file is the old side and the window is the new side. **Swap** exchanges the two sides.
+
+The result has these groups:
+
+- **Added:** items that only the new side has.
+- **Removed:** items that only the old side has. When a parent is removed, its sub-items are removed too, and each one shows.
+- **Changed:** items that both sides have, with different values. Each changed field shows the old value and the new value. Expand the item to see its fields.
+- **Columns:** columns that were added, removed, renamed or changed to a different type.
+
+How AssetMgr compares:
+
+- Items match by UID.
+- A field changes if its value is different. 1 and 1.0 are the same number.
+- A move to a different parent is a change ("Parent"). A move to a different position under the same parent is not a change.
+- A change to the hidden flag is a change ("Hidden").
+- Attachments: AssetMgr shows each attachment that was added, removed, renamed or changed. An embedded file changes when its content changes. A linked file changes when its path changes.
+- AssetMgr does not compare the change history of the items.
+
+Other details:
+
+- The window stays open while you work. When you change the database, the result updates.
+- To show an item in the table, double-click it.
+- **Copy** copies the result as a table, with one row for each changed field. Paste it into a spreadsheet.
 
 ### Undo and redo
 
@@ -316,7 +387,7 @@ Select one or more rows, then select Asset → Hide. Hide is also in the toolbar
 ### Menus, themes and preferences
 
 - **Menus:** the menu bar is inside the window on every operating system, also on macOS. It has three menus:
-  - **File:** database, export, column definitions, Appearance
+  - **File:** database, backups and compare, export, import, printing, column definitions, Appearance
   - **Asset:** all item, view and filter commands
   - **Help**
 - **Light and dark mode:** use File → Appearance, or the sun/moon button at the right end of the toolbar.
@@ -333,6 +404,7 @@ Select one or more rows, then select Asset → Hide. Hide is also in the toolbar
   - *General:*
     - open the last database at startup
     - the number of days that counts as "expiring soon" (default 30)
+    - notifications about expired items and overdue loans
     - the autocomplete settings
     - the name in the change history
     - the number of backups to keep when you save
@@ -372,6 +444,7 @@ Select one or more rows, then select Asset → Hide. Hide is also in the toolbar
 | Print labels | Ctrl+P |
 | Lend / return | Ctrl+L / Ctrl+Shift+L |
 | Totals | Ctrl+Shift+T |
+| Print list | Ctrl+Shift+P |
 
 On macOS, Ctrl means ⌘.
 
@@ -495,6 +568,9 @@ assetmgr/history.py           change history: describe, collect, filter, export 
 assetmgr/qrcode.py            QR code encoder for labels (no Qt)
 assetmgr/loans.py             loan columns and values (no Qt)
 assetmgr/totals.py            counts and sums by group (no Qt)
+assetmgr/compare.py           differences between two databases (no Qt)
+assetmgr/report.py            HTML for a printed list of items (no Qt)
+assetmgr/alerts.py            expired items and overdue loans to notify about (no Qt)
 assetmgr/ui/tree_model.py     QAbstractItemModel + search/expiry filter proxy
 assetmgr/ui/tree_view.py      tree view with drag-and-drop reorder/nest
 assetmgr/ui/undo.py           undo/redo: records the primitive steps of each action
@@ -510,6 +586,9 @@ assetmgr/ui/labels.py             label layouts, drawing, Print Labels dialog
 assetmgr/ui/backups_dialog.py     Restore Backup dialog
 assetmgr/ui/lend_dialog.py        Lend dialog
 assetmgr/ui/totals_dialog.py      Totals dialog
+assetmgr/ui/compare_dialog.py     Compare Databases window
+assetmgr/ui/report_dialog.py      Print List dialog: preview, print, PDF
+assetmgr/ui/notifier.py           tray icon and notifications
 assetmgr/ui/theme.py          palettes, fonts, accent/expiry colors, themed SVG icons
 assetmgr/ui/settings.py       AppSettings: user preferences saved with QSettings
 assetmgr/ui/preferences.py    Preferences window
@@ -522,6 +601,6 @@ packaging/linux/              install.sh and icon for the Linux menu
 
 ## Next ideas
 
-- Show a desktop notification when items expire or loans are overdue.
-- Compare two databases, for example two backups, and show what changed.
-- Print a list of items, or save it as a PDF report.
+- Merge changes from another database: in the Compare window, copy selected differences into this database.
+- Remind the borrower: write an email with the overdue items of a person.
+- Group the printed list by a column, for example Location, with a subtotal for each group.

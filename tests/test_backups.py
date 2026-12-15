@@ -83,7 +83,7 @@ def test_save_makes_a_backup_and_restore_brings_it_back(app, tmp_path, monkeypat
 
     def fake_exec(dlg):
         assert dlg.list.topLevelItemCount() == 1 and dlg.list.topLevelItem(0).text(1) == "1"
-        dlg._restore()
+        dlg.btn_restore.click()
         return QDialog.DialogCode.Accepted
     monkeypatch.setattr(backups_dialog.BackupsDialog, "exec", fake_exec)
     w.restore_backup()

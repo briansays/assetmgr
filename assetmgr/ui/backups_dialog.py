@@ -32,12 +32,16 @@ def _item_count(path: Path) -> str:
 
 
 class BackupsDialog(QDialog):
-    """After ``exec()``, ``chosen`` is the backup to restore (or None)."""
+    """After ``exec()``, ``chosen`` is the selected backup (or None), and
+    ``action`` is "restore" or "compare". With ``compare_only``, the dialog
+    only offers Compare."""
 
-    def __init__(self, db_path: Path, keep: int, parent: QWidget | None = None) -> None:
+    def __init__(self, db_path: Path, keep: int, parent: QWidget | None = None,
+                 compare_only: bool = False) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Restore Backup")
+        self.setWindowTitle("Compare with Backup" if compare_only else "Restore Backup")
         self.chosen: Path | None = None
+        self.action = "restore"
         self.chosen_label = ""
         self.folder = backup_dir(db_path)
         backups = list_backups(db_path)
@@ -47,8 +51,13 @@ class BackupsDialog(QDialog):
                    f"“{self.folder.name}” and keeps the newest {keep}.")
         else:
             how = "Backups are off. To turn them on, use Preferences → General."
-        intro = QLabel(how + " Restoring puts the backup in this window. The file changes "
-                       "only when you save, and that save makes a backup of it first.")
+        if compare_only:
+            how += " Compare shows what changed between a backup and this window."
+        else:
+            how += (" Restoring puts the backup in this window. The file changes only "
+                    "when you save, and that save makes a backup of it first. Compare "
+                    "shows what changed between a backup and this window.")
+        intro = QLabel(how)
         intro.setWordWrap(True)
 
         self.list = QTreeWidget()
@@ -69,19 +78,25 @@ class BackupsDialog(QDialog):
         self.empty = QLabel("There are no backups of this database yet.")
         self.empty.setVisible(not backups)
         self.list.setVisible(bool(backups))
-        self.list.itemDoubleClicked.connect(lambda *_: self._restore())
+        self.list.itemDoubleClicked.connect(
+            lambda *_: self._choose("compare" if compare_only else "restore"))
         self.list.currentItemChanged.connect(lambda *_: self._update())
 
         self.buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
         self.btn_restore = QPushButton("Restore")
-        self.btn_restore.setDefault(True)
-        self.btn_restore.clicked.connect(self._restore)
+        self.btn_restore.clicked.connect(lambda: self._choose("restore"))
+        self.btn_compare = QPushButton("Compare")
+        self.btn_compare.setToolTip("Show what changed between the backup and this window")
+        self.btn_compare.clicked.connect(lambda: self._choose("compare"))
+        (self.btn_compare if compare_only else self.btn_restore).setDefault(True)
         self.btn_folder = QPushButton("Show Folder")
         self.btn_folder.setEnabled(self.folder.is_dir())
         self.btn_folder.clicked.connect(
             lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.folder))))
         self.buttons.addButton(self.btn_folder, QDialogButtonBox.ButtonRole.ActionRole)
-        self.buttons.addButton(self.btn_restore, QDialogButtonBox.ButtonRole.AcceptRole)
+        self.buttons.addButton(self.btn_compare, QDialogButtonBox.ButtonRole.ActionRole)
+        if not compare_only:
+            self.buttons.addButton(self.btn_restore, QDialogButtonBox.ButtonRole.AcceptRole)
         self.buttons.rejected.connect(self.reject)
 
         lay = QVBoxLayout(self)
@@ -96,11 +111,13 @@ class BackupsDialog(QDialog):
 
     def _update(self) -> None:
         self.btn_restore.setEnabled(self.list.currentItem() is not None)
+        self.btn_compare.setEnabled(self.list.currentItem() is not None)
 
-    def _restore(self) -> None:
+    def _choose(self, action: str) -> None:
         it = self.list.currentItem()
         if it is None:
             return
+        self.action = action
         self.chosen = Path(it.data(0, PATH_ROLE))
         self.chosen_label = it.text(0)
         self.accept()

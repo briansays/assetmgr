@@ -50,14 +50,17 @@ from ..model import (
 from .columns_dialog import ColumnsDialog
 from .detail_panel import DetailPanel
 from .duplicates_dialog import DuplicatesDialog
+from .compare_dialog import CompareDialog
 from .history_dialog import HistoryDialog
 from .labels import LabelsDialog
 from .lend_dialog import LendDialog
+from .report_dialog import ALL as REPORT_ALL, SELECTED as REPORT_SELECTED, ReportDialog
 from .totals_dialog import TotalsDialog
 from .backups_dialog import BackupsDialog
 from .import_dialog import ImportDialog
 from . import theme
 from .delegate import AssetDelegate
+from .notifier import Notifier
 from .preferences import PreferencesDialog
 from .theme import ThemeManager, ThemeMode
 from .tree_model import AssetFilterProxy, AssetTreeModel
@@ -139,6 +142,11 @@ class MainWindow(QMainWindow):
         self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.details_dock)
         self.resizeDocks([self.details_dock], [380], Qt.Orientation.Horizontal)
 
+        self.notifier = Notifier(lambda: self.model.db, lambda: self.path,
+                                 lambda m: self.statusBar().showMessage(m, 15000), self)
+        self.notifier.show_items.connect(self.show_alerted_items)
+        self.notifier.open_preferences.connect(self.show_preferences)
+
         self._build_actions()
         self._build_menus_and_toolbar()
         self.status_label = QLabel()
@@ -207,6 +215,15 @@ class MainWindow(QMainWindow):
         self.a_save_as = self._act("Save &As…", self.save_as, K.SaveAs)
         self.a_restore = self._act("&Restore Backup…", self.restore_backup,
                                    tip="Go back to an earlier saved version of this database")
+        self.a_compare_saved = self._act(
+            "&Saved File", self.compare_with_saved,
+            tip="Show the changes in this window that are not saved yet")
+        self.a_compare_backup = self._act(
+            "&Backup…", self.compare_with_backup,
+            tip="Show what changed since a backup of this database")
+        self.a_compare_file = self._act(
+            "&Other Database…", self.compare_with_file,
+            tip="Show the differences between this window and another database file")
         self.a_export_csv = self._act("Export to &CSV…", self.export_csv, icon="file-down")
         self.a_export_xlsx = self._act("Export to &Excel…", self.export_xlsx,
                                        icon="file-spreadsheet")
@@ -278,6 +295,9 @@ class MainWindow(QMainWindow):
         self.a_labels = self._act("Print &Labels…", self.print_labels, "Ctrl+P",
                                   "Print labels with a QR code for the selected items",
                                   icon="qr-code")
+        self.a_report = self._act("Print L&ist…", self.print_report, "Ctrl+Shift+P",
+                                  "Print a list of items, or save it as a PDF report",
+                                  icon="file-text")
         self.a_history = self._act("Change &History…", self.show_history, "Ctrl+Shift+Y",
                                    "Show, filter and export the changes to all items")
         self.a_dups = self._act("Find &Duplicates…", self.find_duplicates, "Ctrl+Shift+F",
@@ -351,6 +371,9 @@ class MainWindow(QMainWindow):
                 else:
                     menu.addAction(a)
 
+        self.compare_menu = QMenu("Com&pare With", self)
+        fill(self.compare_menu, [self.a_compare_saved, self.a_compare_backup,
+                                 self.a_compare_file])
         self.appearance_menu = QMenu("&Appearance", self)
         fill(self.appearance_menu, [*self.theme_actions.values(), None, self.a_toggle_theme])
 
@@ -360,10 +383,11 @@ class MainWindow(QMainWindow):
         self.asset_menu = mb.addMenu("&Asset")
         self.help_menu = mb.addMenu("&Help")
         fill(self.file_menu, [
-            self.a_new, self.a_open, None, self.a_save, self.a_save_as, self.a_restore, None,
+            self.a_new, self.a_open, None, self.a_save, self.a_save_as, self.a_restore,
+            self.compare_menu, None,
             self.a_export_csv, self.a_export_xlsx, None,
             self.a_import, None,
-            self.a_labels, None,
+            self.a_report, self.a_labels, None,
             self.a_import_cols, self.a_export_cols, None,
             self.appearance_menu, self.a_prefs, None, self.a_quit])
         fill(self.asset_menu, [
@@ -432,6 +456,7 @@ class MainWindow(QMainWindow):
         px = max(16, round(QFontMetrics(QApplication.font()).height() * 1.1))
         self.toolbar.setIconSize(QSize(px, px))
         days = prefs.expiry_warning_days
+        self.notifier.configure(prefs.notify, days)
         self.a_expiring.setToolTip(
             f"Show only items that have expired or expire within {days} days")
         self.a_expiring.setStatusTip(self.a_expiring.toolTip())
@@ -529,6 +554,63 @@ class MainWindow(QMainWindow):
         if dlg.exec() and getattr(dlg, "saved_path", None):
             self._remember_dir(dlg.saved_path)
             self.statusBar().showMessage(f"Saved {len(uids)} labels to {dlg.saved_path}", 6000)
+
+    # =============================================================== report
+    def _shown_entries(self) -> list[tuple[str, int]]:
+        """``(uid, depth)`` of every row the table shows, in the table's order,
+        also the rows inside collapsed parents."""
+        out: list[tuple[str, int]] = []
+
+        def walk(parent: QModelIndex, depth: int) -> None:
+            for r in range(self.proxy.rowCount(parent)):
+                ix = self.proxy.index(r, 0, parent)
+                uid = self.model.uid_for(self.proxy.mapToSource(ix))
+                if uid:
+                    out.append((uid, depth))
+                walk(ix, depth + 1)
+        walk(QModelIndex(), 0)
+        return out
+
+    def _report_entries(self, scope: str) -> list[tuple[str, int]]:
+        if scope == REPORT_ALL:
+            return [(it.uid, d) for it, d in self.model.db.walk()]
+        entries = self._shown_entries()
+        if scope == REPORT_SELECTED:
+            sel = set(self._selected_uids())
+            entries = [(u, d) for u, d in entries if u in sel]
+            top = min((d for _u, d in entries), default=0)
+            entries = [(u, d - top) for u, d in entries]
+        return entries
+
+    def _report_notes(self, scope: str) -> list[str]:
+        notes = []
+        if scope == REPORT_ALL:
+            if any(it.hidden for it in self.model.db.items.values()):
+                notes.append("Includes hidden items")
+            return notes
+        if scope == REPORT_SELECTED:
+            notes.append("Selected items")
+        else:
+            if self.search.text().strip():
+                notes.append(f"Search: “{self.search.text().strip()}”")
+            if self.a_expiring.isChecked():
+                notes.append("Only expired and expiring items")
+        if self._sort is not None:
+            col = self.model.db.column(self._sort[0])
+            arrow = "↑" if self._sort[1] == Qt.SortOrder.AscendingOrder else "↓"
+            notes.append(f"Sorted by {col.label if col else '?'} {arrow}")
+        return notes
+
+    def print_report(self) -> None:
+        prefs = self.theme.settings
+        dlg = ReportDialog(
+            self.model.db, self._report_entries, self._report_notes,
+            self.path.stem if self.path else "Items", bool(self._selected_uids()), self,
+            self._last_dir(), prefs.expired_color, prefs.expiring_color,
+            prefs.expiry_warning_days)
+        if dlg.exec() and dlg.saved_path:
+            self._remember_dir(dlg.saved_path)
+            self.statusBar().showMessage(f"Saved the list to {dlg.saved_path}", 6000)
 
     # ======================================================== change history
     def show_history(self) -> None:
@@ -860,6 +942,9 @@ class MainWindow(QMainWindow):
             self.a_outdent.setEnabled(parent is not None)
         self.a_sort_apply.setEnabled(self._sort is not None)
         self.a_sort_clear.setEnabled(self._sort is not None)
+        has_file = self.path is not None
+        self.a_compare_saved.setEnabled(has_file)
+        self.a_compare_backup.setEnabled(has_file)
 
     def _update_status(self, *_) -> None:
         if self._bulk:
@@ -881,6 +966,7 @@ class MainWindow(QMainWindow):
             parts.append(f"sorted by {col.label if col else '?'} {arrow}")
         self.status_label.setText("   ·   ".join(parts))
         self._update_actions()
+        self.notifier.data_changed()
 
     # ======================================================== item editing
     def _prepare_for_insert(self) -> None:
@@ -1467,6 +1553,7 @@ class MainWindow(QMainWindow):
         self.undo_stack.setClean()
         self._untracked_changes = False
         self._refresh_modified()
+        self._update_actions()  # the Compare commands need a file
 
     def _untracked_change(self) -> None:
         self._untracked_changes = True
@@ -1520,6 +1607,7 @@ class MainWindow(QMainWindow):
         self.view.expandToDepth(0)
         self._set_path(path)
         self.settings.setValue("last_file", str(path))
+        self.notifier.check()
         return True
 
     def save(self) -> bool:
@@ -1559,6 +1647,9 @@ class MainWindow(QMainWindow):
         dlg = BackupsDialog(self.path, self.theme.settings.backups_keep, self)
         if not dlg.exec() or dlg.chosen is None:
             return
+        if dlg.action == "compare":
+            self._compare_with_path(dlg.chosen, f"backup from {dlg.chosen_label}")
+            return
         try:
             db = Database.load(dlg.chosen)
         except (OSError, ValueError, KeyError, DatabaseError) as e:
@@ -1571,6 +1662,43 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(
             f"Restored the backup from {dlg.chosen_label}. Save to keep it; "
             "the save makes a backup of the current file first.", 10000)
+
+    # ============================================================== compare
+    def compare_with_saved(self) -> None:
+        if self.path is not None:
+            self._compare_with_path(self.path, f"{self.path.name} (saved file)")
+
+    def compare_with_backup(self) -> None:
+        if self.path is None:
+            return
+        dlg = BackupsDialog(self.path, self.theme.settings.backups_keep, self,
+                            compare_only=True)
+        if dlg.exec() and dlg.chosen is not None:
+            self._compare_with_path(dlg.chosen, f"backup from {dlg.chosen_label}")
+
+    def compare_with_file(self) -> None:
+        fn, _ = QFileDialog.getOpenFileName(self, "Compare With", self._last_dir(), DB_FILTER)
+        if fn:
+            self._remember_dir(fn)
+            self._compare_with_path(Path(fn), fn)
+
+    def _compare_with_path(self, path: Path, label: str) -> CompareDialog | None:
+        try:
+            other = Database.load(path)
+        except (OSError, ValueError, KeyError, DatabaseError) as e:
+            QMessageBox.critical(self, "Compare", f"Could not open {path}:\n{e}")
+            return None
+        dlg = getattr(self, "_compare_dialog", None)
+        if dlg is None:
+            dlg = self._compare_dialog = CompareDialog(
+                self.model, other, label, lambda uid: self._select(self.model.index_for(uid)),
+                self)
+        else:
+            dlg.set_other(other, label)
+        dlg.show()
+        dlg.raise_()
+        dlg.activateWindow()
+        return dlg
 
     def _export(self, title: str, suffix: str, filt: str, fn_export) -> None:
         fn = self._save_name(title, suffix, filt)
@@ -1600,8 +1728,20 @@ class MainWindow(QMainWindow):
             "definitions can be shared as <code>.amcols</code> files.</p>"
             "<p>Icons: <a href='https://lucide.dev'>Lucide</a> (ISC license).</p>")
 
+    def show_alerted_items(self) -> None:
+        """From a notification: show the window with only the items that need attention."""
+        if self.isMinimized():
+            self.showNormal()
+        self.show()
+        self.raise_()
+        self.activateWindow()
+        self.search.clear()
+        self.a_expiring.setChecked(True)
+        self._filter_changed()  # setChecked does not send "triggered"
+
     def closeEvent(self, e: QCloseEvent) -> None:
         if self._confirm_discard():
+            self.notifier.shutdown()
             self.settings.setValue("geometry", self.saveGeometry())
             self.settings.setValue("window_state", self.saveState())
             e.accept()

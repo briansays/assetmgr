@@ -230,6 +230,11 @@ class PreferencesDialog(QDialog):
         self.backups_spin.setToolTip(
             "Before each save, copy the file into a \u201c<name> backups\u201d folder next "
             "to it, and keep this many of the newest copies")
+        self.notify_check = QCheckBox("Notify me about expired items and overdue loans")
+        self.notify_check.setToolTip(
+            "Once a day for each database: when it opens, and when the date changes while "
+            "it is open. An icon in the system tray (the menu bar on macOS) shows while "
+            "items need attention.")
         self.warning_spin = QSpinBox()
         self.warning_spin.setRange(*WARNING_DAYS_RANGE)
         self.warning_spin.setSuffix(" days")
@@ -239,6 +244,7 @@ class PreferencesDialog(QDialog):
         form.addRow("Autocomplete:", self.autocomplete_check)
         form.addRow("", self.anywhere_check)
         form.addRow("Warn before expiration:", self.warning_spin)
+        form.addRow("", self.notify_check)
         form.addRow("Name in change history:", self.history_name_edit)
         form.addRow("Keep when saving:", self.backups_spin)
         w = QWidget()
@@ -266,6 +272,7 @@ class PreferencesDialog(QDialog):
         self.backups_spin.setValue(s.backups_keep)
         self.anywhere_check.setEnabled(s.autocomplete)
         self.warning_spin.setValue(s.expiry_warning_days)
+        self.notify_check.setChecked(s.notify)
         self._update_font_enabled()
         self._update_preview()
 
@@ -288,6 +295,7 @@ class PreferencesDialog(QDialog):
             autocomplete_anywhere=self.anywhere_check.isChecked(),
             history_name=self.history_name_edit.text().strip(),
             backups_keep=self.backups_spin.value(),
+            notify=self.notify_check.isChecked(),
         )
 
     def _update_font_enabled(self) -> None:

@@ -43,6 +43,7 @@ class AppSettings:
     # Change history
     history_name: str = ""  # who made a change; "" = the login name
     backups_keep: int = 10  # backups of a database kept on save; 0 = off
+    notify: bool = True     # desktop notifications: expired items, overdue loans
 
     def copy(self, **changes) -> "AppSettings":
         return replace(self, **changes)
