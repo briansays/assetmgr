@@ -1,7 +1,5 @@
 # AssetMgr
 
-AssetMgr manages hardware and software configuration items. [PLAN.md](PLAN.md) lists the goals.
-
 AssetMgr is a desktop app for Python 3.10 or later. It uses PySide6 (Qt) for the interface and openpyxl for Excel export.
 
 ## Run
@@ -15,14 +13,6 @@ python3 -m venv .venv
 If you give no file, AssetMgr opens the last database again. If there is no last database, it starts with an empty one.
 
 `examples/make_sample.py` makes the sample database again. It sets the license dates relative to today.
-
-## Tests
-
-```bash
-.venv/bin/python -m pytest
-```
-
-The GUI tests run without a window (`QT_QPA_PLATFORM=offscreen`).
 
 ## Build a standalone app
 
@@ -56,22 +46,11 @@ On macOS, the app is about 97 MB, and the .dmg is about 41 MB.
 
 A one-file build is easier to copy, but it starts more slowly. Each time it starts, it unpacks itself to a temporary folder.
 
-Signing and the Windows installer:
-
-```bash
-# macOS: sign with a Developer ID, then notarize the .dmg
-.venv/bin/python packaging/build.py --sign "Developer ID Application: <Name> (<TEAMID>)" --notarize <notarytool profile>
-# Windows: build an Inno Setup installer, and sign the .exe and the installer
-.venv\Scripts\python packaging\build.py --installer --sign "<certificate subject name>"
-```
-
 To run the Linux build on a minimal Debian or Ubuntu system, first install the Qt system libraries:
 
 ```bash
 sudo apt install libegl1 libgl1 libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 libxcb-xkb1 libxkbcommon-x11-0
 ```
-
-GitHub Actions (`.github/workflows/build.yml`) runs the tests and builds the app on Windows, Linux and macOS for each push to `main`. The builds are on the run's page, under Artifacts.
 
 ## Manual
 
