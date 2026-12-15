@@ -1,0 +1,354 @@
+# AssetMgr manual
+
+This manual describes how to use AssetMgr and how it works. [README.md](README.md) tells you how to run, test and build it.
+
+- [Features](#features)
+- [Standalone app: platform details](#standalone-app-platform-details)
+- [File format](#file-format)
+- [Layout](#layout)
+- [Next ideas](#next-ideas)
+
+## Features
+
+### Items and columns
+
+- **Nested items:** items show as rows in a tree with columns. A parent row shows its sub-item count, for example `(3 sub-items)`. You can collapse a parent row.
+- **Default columns:** Description, UID, Type, Vendor, Part Number, Serial Number, Version, Status, Location, Expiration, Notes.
+  - AssetMgr sets the UID automatically (`AM-00001`, `AM-00002`, …). You cannot edit it.
+- **Custom columns** (Asset → Manage Columns): add Text, Number, Date, Choice or Yes/No columns.
+  - You can rename, reorder, show, hide or remove a column.
+  - To hide or show a column quickly, right-click the column header.
+- **Column definitions:** the File menu exports and imports column definitions as `.amcols` files. An import merges the definitions by key.
+- **Editing:** add an item or a sub-item, duplicate an item (with its sub-items), delete, move up or down, indent and outdent.
+
+### Expiration and search
+
+- **Expiration tracking:** you can set "track expiration" on any Date column.
+  - AssetMgr shows expired items in red.
+  - It shows items that expire soon in amber. "Soon" means 30 days by default.
+  - The status bar shows the counts. The *Expiring only* toggle shows only those items.
+- **Search:** search looks in all columns. All items above a matching item in the tree stay visible.
+
+### Autocomplete
+
+When you type in a text cell, AssetMgr suggests values that the same column already contains. This works in the table and in the detail panel.
+
+- The most-used values come first. For example, type "de" in Vendor, then select "Dell" with ↓ and Enter, or click it.
+- Matching ignores case. Spellings that differ only in case count as one value.
+- A Choice column lists its predefined choices first. Then it lists other values that people typed in that column.
+- AssetMgr does not suggest values for UID, Number, Date or multi-line columns.
+- Preferences → General has two settings:
+  - Turn suggestions off.
+  - Match anywhere in the text. With this setting, "xeon" finds "CPU: Xeon Gold".
+
+### Detail panel
+
+Asset → Show Details Panel (⌘I) opens the detail panel. It shows the selected item:
+
+- its position in the tree
+- every field, including fields in hidden columns
+- large editors for multi-line columns, such as Notes
+- its attachments
+
+You can undo an edit in the detail panel, the same as any other edit.
+
+#### Edit many items at the same time
+
+Select two or more items. The detail panel then edits all of them together.
+
+- If all the selected items have the same value in a field, the field shows that value.
+- If the values are different, the field is empty and shows "(mixed values)". A mixed Yes/No field is partly checked.
+- When you change a field, AssetMgr sets that value on all the selected items. The change is one undo step, for example "Edit Vendor (5 Items)".
+- A field changes only if you change it. If you move through a mixed field without typing, AssetMgr keeps the different values.
+- The panel does not show attachments when you select more than one item.
+
+### Multi-line text columns
+
+Notes is a multi-line column by default. To make any other text column multi-line, select "Multi-line text" for it in Manage Columns.
+
+- The table shows the first line and "…". To see the full text, put the pointer on the cell.
+- When you edit the cell, a larger editor opens:
+  - Enter adds a line.
+  - Tab, or a click outside the editor, saves the text.
+  - Esc cancels the edit.
+
+### Attachments
+
+You can attach files to any item, for example a switch's startup-config. There are two kinds of attachment:
+
+- An **embedded** file is a copy stored **inside** the `.amdb` file. The database stays one portable file.
+  - AssetMgr encodes each file as base64 and stores a SHA-256 checksum. It checks the checksum when it loads the database.
+  - AssetMgr asks you before it embeds a file larger than 10 MB.
+- A **linked** file stays where it is. The database stores only the file's path, so it stays small.
+  - Open opens the real file. AssetMgr always shows the current content of the file.
+  - If someone moves or deletes the file, the list shows "(missing)". Open, Save As and Embed a copy are then not available.
+  - If you send the database to another person, they cannot open the linked files, unless they have the same files at the same paths.
+
+To attach files:
+
+- Click the paperclip button to embed files. To link files, click the arrow next to the paperclip button, then select **Link to Files…**.
+- You can also drag files from Finder or Explorer to the attachment list. This embeds the files. To link them, hold Option (macOS) or Alt (Windows, Linux) while you drop them.
+
+The buttons above the attachment list:
+
+- **Open:** for a linked file, this opens the file. For an embedded file, this opens a temporary copy in its default app. When you save the copy in that app, AssetMgr stores the changes in the database. This is an undoable step, for example "Update Attachment “startup-config”". The status bar shows a message.
+- **Save As:** saves a copy of the file.
+- **Rename:** changes the name that AssetMgr shows. It does not rename a linked file on disk.
+- **Embed a copy:** for a linked file only. This stores the file's current content in the database and removes the link.
+- **Remove:** removes the attachment from the item. A linked file itself stays on disk.
+
+Other details:
+
+- The panel shows a preview of text files.
+- The tree shows "· N files" for an item with attachments.
+- Exports list the file names in an *Attachments* column. They do not include the file contents.
+- If you remove an embedded attachment while its copy is open, AssetMgr does not store later changes to the copy. The status bar shows "Not saved".
+
+### Sorting
+
+- Click a column header to sort ascending. Click again to sort descending. Click a third time to show the saved order again. The header's right-click menu has the same commands.
+- AssetMgr sorts by column type:
+  - Numbers sort by value.
+  - Dates sort by date.
+  - Text sorts in natural order, so "AM-2" comes before "AM-10". Text sorting ignores case.
+- Empty cells always go last. Sub-items sort inside their parent.
+- Sorting changes only the view. **Asset → Apply Sort Order** saves the sorted order permanently. You can undo this step.
+- While the view is sorted:
+  - Move Up and Move Down are not available.
+  - A drop between rows selects only the new parent, because the sort sets the position.
+  - Indent uses the row that shows above.
+
+### Import from CSV or Excel
+
+File → Import from CSV/Excel (⇧⌘O) opens a preview dialog. For each column in the file, you select one of these targets:
+
+- an existing column
+- a new column, with a type that AssetMgr detects
+- UID, Level or Parent UID
+- ignore
+
+The import works as follows:
+
+- AssetMgr matches common headers automatically. For example: Name → Description, Manufacturer → Vendor, S/N → Serial Number, Comments → Notes.
+- The hierarchy comes from the *UID* and *Parent UID* columns, or from a *Level* column. Thus AssetMgr's own CSV and Excel exports import again exactly.
+- AssetMgr keeps a UID from the file if no item uses that UID.
+- A value that does not fit its column's type gets a warning, and AssetMgr leaves the cell empty. An example is "next week" in a Date column. Warnings do not stop the import.
+- For an Excel file, you select the sheet. AssetMgr reads Excel dates and numbers directly.
+- For a CSV file, AssetMgr detects the delimiter and the encoding.
+- You can import the items inside the selected item.
+- You can undo the full import in one step.
+
+### Undo and redo
+
+Undo and redo are in the Asset menu and the toolbar. The keys are ⌘Z and ⇧⌘Z on macOS, and Ctrl+Z and Ctrl+Y on Windows and Linux. Undo covers every change to the database:
+
+- cell edits, add, delete, duplicate, move, indent, outdent, and drag and drop
+- hide and unhide
+- column changes: add, remove, change type, reorder, show, hide and import. If you undo the removal of a column, its values come back.
+
+Details:
+
+- Each action is one undo step, even if it changes many rows (for example, a drag of 5 items). The menu names the step, for example "Undo Delete 3 Items".
+- When you undo a delete, AssetMgr restores the same UIDs. It selects the restored rows and expands them again.
+- The window's unsaved-changes marker follows the history. If you undo back to the last save, the marker clears.
+- AssetMgr keeps the history for the current session only, up to 500 steps. It clears the history when you open or create a database.
+- AssetMgr saves changes to column widths, but you cannot undo them.
+- AssetMgr never uses a UID again, even after you undo an add.
+
+### Drag and drop
+
+Drag one or more selected rows to reorder or nest them. Their sub-items move with them.
+
+- Drop **on a row** to make the items sub-items of that row. AssetMgr adds them at the end.
+- Drop **on the line between two rows** to put the items there. On the line just below an expanded parent, the items become its first sub-items.
+- Drop on the **empty space** below the list to move the items to the end of the top level.
+- To expand a collapsed row, hold the pointer over it for a moment.
+- AssetMgr does not let you drop an item into itself or into its own sub-items.
+- When you drag more than one item, the items keep their order.
+
+### Hiding rows
+
+Select one or more rows, then select Asset → Hide. Hide is also in the toolbar and the right-click menu.
+
+- When you hide an item, AssetMgr also hides its sub-items.
+- **Asset → Show Hidden Items** shows hidden items again, dimmed and in italics. Then you can select them and select **Unhide**.
+- When you unhide an item, AssetMgr also unhides any hidden parent above it. This makes sure that the item becomes visible.
+- **Unhide All** unhides all items.
+- AssetMgr saves the hidden flag in the database (`"hidden": true` on the item). It also keeps the *Show Hidden Items* setting between sessions.
+- Search and the expiring filter do not show hidden items, unless *Show Hidden Items* is on.
+- The status bar shows how many items are hidden.
+- Exports include hidden items. In Excel, they are hidden rows that you can unhide.
+
+### Menus, themes and preferences
+
+- **Menus:** the menu bar is inside the window on every operating system, also on macOS. It has three menus:
+  - **File:** database, export, column definitions, Appearance
+  - **Asset:** all item, view and filter commands
+  - **Help**
+- **Light and dark mode:** use File → Appearance, or the sun/moon button at the right end of the toolbar.
+  - Select System, Light or Dark. Ctrl+Shift+D toggles between light and dark.
+  - AssetMgr remembers your selection.
+  - *System* follows the operating system setting while the app runs.
+- **Preferences:** open them with File → Preferences…, Ctrl+, or the theme button menu. AssetMgr saves preferences for each user. It applies them when you click Apply or OK.
+  - *Appearance:* theme, accent (selection) color, toolbar style, alternating row colors, and the highlight colors for expired and expiring items.
+    - The toolbar styles are: icons only, text beside icons, and text under icons.
+    - AssetMgr mutes the highlight colors automatically in dark mode. The Excel export also uses these colors.
+  - *Font:* the system font or any installed font, and a size from 7 to 32 pt. A preview shows the result immediately.
+    - Toolbar icons and column widths change size with the font.
+    - AssetMgr saves column widths at the default font size. Thus a font change does not change the database.
+  - *General:* open the last database at startup, the number of days that counts as "expiring soon" (default 30), and the autocomplete settings.
+  - *Restore Defaults* resets all preferences.
+- **Icons:** the icons come from [Lucide](https://lucide.dev). The ISC license permits any use.
+  - The SVG files and the license file are in `assetmgr/resources/icons/`.
+  - AssetMgr changes the icon color for each theme.
+
+### Export
+
+- **CSV:** the export includes `Level` and `Parent UID` columns.
+- **Excel:** the export uses Excel row groups, so you can collapse the hierarchy in Excel too. It also includes indentation, date cells, expiry colors, a frozen header row and an autofilter.
+
+### Shortcuts
+
+| Action | Key |
+|---|---|
+| Undo / redo | Ctrl+Z / Ctrl+Shift+Z (or Ctrl+Y) |
+| Add item / sub-item | Ctrl+Enter / Ctrl+Shift+Enter |
+| Duplicate | Ctrl+D |
+| Delete | Delete or Ctrl+Backspace |
+| Move up / down | Ctrl+↑ / Ctrl+↓ |
+| Indent / outdent | Ctrl+] / Ctrl+[ |
+| Expand / collapse all | Ctrl+Shift+E / Ctrl+Shift+C |
+| Find | Ctrl+F |
+| Show expiring only | Ctrl+Shift+X |
+| Toggle light/dark | Ctrl+Shift+D |
+| Preferences | Ctrl+, |
+| Details panel | Ctrl+I |
+| Import from CSV/Excel | Ctrl+Shift+O |
+| Hide / unhide selected | Ctrl+Shift+H / Ctrl+Shift+U |
+| Show hidden items | Ctrl+Shift+I |
+
+On macOS, Ctrl means ⌘.
+
+## Standalone app: platform details
+
+[README.md](README.md#build-a-standalone-app) shows the build commands. This section gives the details for each system.
+
+### macOS
+
+- The app registers the `.amdb` file type. To open a database, double-click it or drop it on the Dock icon.
+- If the theme is *System*, the app follows macOS light and dark mode.
+- Without `--sign`, the build has only an ad-hoc signature. On other Macs, Gatekeeper blocks the app until the user right-clicks the app and selects Open.
+
+To hand out the app, sign and notarize it. You need an Apple Developer ID.
+
+1. Store your notarization credentials in the keychain one time:
+
+   ```bash
+   xcrun notarytool store-credentials assetmgr-notary --apple-id <your Apple ID> --team-id <your team ID>
+   ```
+
+2. Build, sign and notarize:
+
+   ```bash
+   .venv/bin/python packaging/build.py --sign "Developer ID Application: <Name> (<TEAMID>)" --notarize assetmgr-notary
+   ```
+
+The build script then does these steps:
+
+1. It signs every binary in the app, from the inside out, with the hardened runtime and `packaging/macos/entitlements.plist`.
+2. It verifies the signature and runs the smoke test.
+3. It makes the .dmg, signs it, sends it to Apple for notarization, and staples the ticket to it.
+4. It asks Gatekeeper to check the app.
+
+You can also set `ASSETMGR_SIGN_IDENTITY` and `ASSETMGR_NOTARY_PROFILE` instead of the two options. To test signing without a Developer ID, use `--sign -`. This makes an ad-hoc signature with the hardened runtime, which works only on your Mac.
+
+### Windows
+
+- The .exe has the AssetMgr icon. Its Properties → Details tab shows the product name and version.
+- `--installer` also makes an installer, `dist/AssetMgr-<version>-windows-<arch>-setup.exe`. It needs [Inno Setup](https://jrsoftware.org/isinfo.php) 6.3 or later. The installer script is `packaging/windows/AssetMgr.iss`. The installer:
+  - installs AssetMgr for the current user or for all users (the user selects)
+  - adds a Start menu shortcut, and a desktop shortcut if the user selects it
+  - registers the `.amdb` file type, so a double-click on a database opens it in AssetMgr
+  - adds an uninstaller in Settings → Apps
+- Without an installer, the build does not register the `.amdb` file type. To open a database, start AssetMgr and use File → Open. You can also drop the `.amdb` file on `AssetMgr.exe`.
+- Without `--sign`, the build has no signature. Windows SmartScreen can show a warning the first time a user starts it or the installer. To prevent the warning, sign with a code-signing certificate:
+
+  ```bat
+  .venv\Scripts\python packaging\build.py --installer --sign "<certificate subject name>"
+  ```
+
+  The build script signs `AssetMgr.exe` and the installer with `signtool` from the Windows SDK. Use `--sign auto` to let `signtool` select the certificate.
+
+### Linux
+
+- The folder or archive contains `install.sh`. This script adds AssetMgr to the application menu and opens `.amdb` files with AssetMgr. It installs for the current user only, and it does not need root.
+  - Run `./install.sh` in the folder where you unpacked AssetMgr.
+  - If you move the folder, run `install.sh` again from the new place.
+  - To remove the menu entry, run `./install.sh --uninstall`.
+- Build on the oldest Linux release that you want to support. The app needs a glibc version that is the same as, or newer than, the glibc on the build system.
+- Qt needs some system libraries. Most desktop systems already have them. On a minimal Debian or Ubuntu system, install them with this command:
+
+  ```bash
+  sudo apt install libegl1 libgl1 libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 libxcb-xkb1 libxkbcommon-x11-0
+  ```
+
+  We tested the build on Debian 12 (arm64), in headless mode and on X11. On a Wayland desktop, Qt uses XWayland.
+- On Linux, the folder build is about 150 MB, and each archive is about 58 MB.
+
+### App icon
+
+`packaging/make_icon.py` makes the app icon (Lucide "boxes") for all three systems. To change the icon, edit this script and run it again.
+
+## File format
+
+A database is one JSON file (`.amdb`). It contains the column definitions and a **flat** list of items in tree order. Each item records the UID of its `parent`:
+
+```json
+{
+  "format": "assetmgr-db", "version": 1,
+  "uid_prefix": "AM-", "next_uid": 18,
+  "columns": [{"key": "description", "label": "Description", "type": "text", ...}],
+  "items": [
+    {"uid": "AM-00001", "parent": null, "values": {"description": "Lab Rack A"}},
+    {"uid": "AM-00002", "parent": "AM-00001", "values": {"description": "Compute Node 01"}},
+    {"uid": "AM-00003", "parent": "AM-00001", "values": {"description": "Old switch"}, "hidden": true,
+     "attachments": [{"name": "startup-config", "added": "2026-12-14T21:00:00", "size": 107,
+                      "sha256": "…", "data": "<base64>"}]}
+  ]
+}
+```
+
+- The keys in `values` are column keys.
+- Dates use the ISO format `YYYY-MM-DD`.
+- A save is atomic. AssetMgr writes a temporary file, then renames it.
+
+## Layout
+
+```
+assetmgr/model.py             Database, Item, ColumnDef, load/save, expiry (no Qt)
+assetmgr/exporters.py         CSV / Excel export
+assetmgr/importers.py         CSV / Excel import: read, map columns, plan, apply (no Qt)
+assetmgr/ui/tree_model.py     QAbstractItemModel + search/expiry filter proxy
+assetmgr/ui/tree_view.py      tree view with drag-and-drop reorder/nest
+assetmgr/ui/undo.py           undo/redo: records the primitive steps of each action
+assetmgr/ui/delegate.py       cell editors for each type, sub-item count painting
+assetmgr/ui/columns_dialog.py Manage Columns dialog
+assetmgr/ui/main_window.py    main window: menus, toolbar, actions
+assetmgr/ui/autocomplete.py   column-value suggestions for editors
+assetmgr/ui/detail_panel.py   details dock: fields, multi-item edit, notes, attachments
+assetmgr/ui/import_dialog.py  column mapping and preview for imports
+assetmgr/ui/theme.py          palettes, fonts, accent/expiry colors, themed SVG icons
+assetmgr/ui/settings.py       AppSettings: user preferences saved with QSettings
+assetmgr/ui/preferences.py    Preferences window
+assetmgr/resources/icons/     Lucide SVGs + LICENSE-lucide.txt
+packaging/                    PyInstaller spec, build script, signing, icon generator
+packaging/windows/            Inno Setup installer script
+packaging/macos/              hardened-runtime entitlements
+packaging/linux/              install.sh and icon for the Linux menu
+```
+
+## Next ideas
+
+- Test the Windows build and installer on a real Windows system, for example with a GitHub Actions workflow.
+- Edit cells of many selected rows directly in the table, as well as in the detail panel.
+- Store linked attachment paths relative to the database file, so that a folder with the database and its files can move.
