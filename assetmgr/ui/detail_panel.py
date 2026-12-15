@@ -10,6 +10,7 @@ All edits go through the main window's undoable ``do(text, fn)``.
 
 from __future__ import annotations
 
+import os
 import sys
 import tempfile
 from pathlib import Path
@@ -83,7 +84,14 @@ class OpenedCopies(QObject):
 
     When the user saves a copy in the other app, ``saved(path)`` fires (once,
     after a short pause, because editors often write a file in several steps).
+
+    QFileSystemWatcher gives a quick response, but on Windows it can miss a
+    save that renames a new file over the copy.  So a timer also compares
+    each copy's modification time, size and file ID once a second.  The
+    receiver ignores a notice when the content did not change.
     """
+
+    POLL_MS = 1000
 
     saved = Signal(str)
 
@@ -97,17 +105,40 @@ class OpenedCopies(QObject):
         self._timer.setSingleShot(True)
         self._timer.setInterval(400)
         self._timer.timeout.connect(self._flush)
+        self._stats: dict[str, tuple | None] = {}
+        self._poll = QTimer(self)
+        self._poll.setInterval(self.POLL_MS)
+        self._poll.timeout.connect(self._check_stats)
+
+    @staticmethod
+    def _stat(path: str) -> tuple | None:
+        try:
+            st = os.stat(path)
+        except OSError:
+            return None
+        return (st.st_mtime_ns, st.st_size, st.st_ino)
 
     def watch(self, path: str, uid: str, sha: str) -> None:
         self.copies[path] = (uid, sha)
+        self._stats[path] = self._stat(path)
         if path not in self._watcher.files():
             self._watcher.addPath(path)
+        self._poll.start()
 
     def clear(self) -> None:
         if self._watcher.files():
             self._watcher.removePaths(self._watcher.files())
         self.copies.clear()
+        self._stats.clear()
         self._pending.clear()
+        self._poll.stop()
+
+    def _check_stats(self) -> None:
+        for path in list(self.copies):
+            now = self._stat(path)
+            if now is not None and now != self._stats.get(path):
+                self._stats[path] = now
+                self._changed(path)
 
     def _changed(self, path: str) -> None:
         # Many editors save by writing a new file and renaming it over the old
@@ -115,6 +146,7 @@ class OpenedCopies(QObject):
         if path not in self._watcher.files() and Path(path).exists():
             self._watcher.addPath(path)
         if path in self.copies:
+            self._stats[path] = self._stat(path)
             self._pending.add(path)
             self._timer.start()
 

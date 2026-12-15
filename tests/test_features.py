@@ -513,3 +513,26 @@ def test_saved_copy_of_a_removed_attachment_changes_nothing(win, app, monkeypatc
     Path(opened[0]).write_bytes(b"2")
     assert _wait_for(app, lambda: "Not saved" in w.statusBar().currentMessage())
     assert w.undo_stack.count() == count and w.model.db.items[u].attachments == []
+
+
+def test_polling_catches_a_save_the_watcher_misses(win, app, monkeypatch):
+    """Simulates Windows, where the file watcher can miss a rename-over save."""
+    from pathlib import Path
+    from PySide6.QtGui import QDesktopServices
+    opened = []
+    monkeypatch.setattr(QDesktopServices, "openUrl", lambda url: opened.append(url.toLocalFile()))
+    w = win
+    copies = w.details.opened
+    copies._watcher.fileChanged.disconnect(copies._changed)  # the watcher sees nothing
+    u = uid(w, "node-2")
+    w._do("att", lambda: w.model.add_attachment(u, Attachment("c.txt", b"one")))
+    w._select(w.model.index_for(u))
+    w.details.open_attachment()
+    tmp = Path(opened[0] + ".tmp")
+    tmp.write_bytes(b"two")
+    os.replace(tmp, opened[0])
+    assert _wait_for(app, lambda: w.model.db.items[u].attachments[0].data == b"two")
+    count = w.undo_stack.count()
+    os.utime(opened[0])  # touched but not changed: no new undo step
+    _wait_for(app, lambda: False, ms=1600)
+    assert w.undo_stack.count() == count
