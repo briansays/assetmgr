@@ -13,6 +13,18 @@ cross-compile):
                                            Linux: dist/AssetMgr-<version>-linux-<arch>.tar.gz
                                            (with --onefile, the name ends in -onefile)
 
+Signing and installers:
+
+    --sign IDENTITY       macOS: "Developer ID Application: Name (TEAMID)", or "-" for
+                          an ad-hoc signature with the hardened runtime (testing only).
+                          Windows: the code-signing certificate's subject name, or "auto".
+                          Default: the ASSETMGR_SIGN_IDENTITY environment variable.
+    --notarize PROFILE    macOS: notarize and staple the .dmg (implies --package).
+                          PROFILE is a notarytool keychain profile. Default: the
+                          ASSETMGR_NOTARY_PROFILE environment variable.
+    --installer           Windows: also build an installer with Inno Setup
+                          (dist/AssetMgr-<version>-windows-<arch>-setup.exe).
+
 Needs the build extra:  pip install -e '.[build]'
 """
 
@@ -32,6 +44,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from assetmgr import __version__  # noqa: E402
+
+sys.path.insert(0, str(ROOT / "packaging"))
+import signing  # noqa: E402
 
 MAC, WINDOWS = sys.platform == "darwin", sys.platform == "win32"
 DIST, WORK = ROOT / "dist", ROOT / "build"
@@ -153,6 +168,34 @@ def package(built: Path, onefile: bool) -> Path:
     return archive
 
 
+def find_iscc() -> str | None:
+    found = shutil.which("ISCC") or shutil.which("iscc")
+    if found:
+        return found
+    for base in (os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"),
+                 os.environ.get("ProgramFiles", r"C:\Program Files"),
+                 os.path.join(os.environ.get("LOCALAPPDATA", ""), "Programs")):
+        exe = Path(base) / "Inno Setup 6" / "ISCC.exe"
+        if exe.is_file():
+            return str(exe)
+    return None
+
+
+def build_installer(folder: Path) -> Path:
+    """Windows: make a setup .exe from the folder build with Inno Setup."""
+    iscc = find_iscc()
+    if iscc is None:
+        sys.exit("Inno Setup (ISCC.exe) not found. Install Inno Setup 6.3 or later "
+                 "from https://jrsoftware.org/isinfo.php, or put ISCC on PATH.")
+    name = f"AssetMgr-{__version__}-windows-{arch()}-setup"
+    out = DIST / f"{name}.exe"
+    out.unlink(missing_ok=True)
+    run([iscc, f"/DAppVersion={__version__}", f"/DSourceDir={folder}", f"/DOutputDir={DIST}",
+         f"/DOutputName={name}", f"/DArch={'arm64' if arch() == 'arm64' else 'x64'}",
+         str(ROOT / "packaging" / "windows" / "AssetMgr.iss")])
+    return out
+
+
 def size_mb(path: Path) -> float:
     if path.is_file():
         return path.stat().st_size / 1e6
@@ -167,23 +210,63 @@ def main() -> int:
     ap.add_argument("--package", action="store_true",
                     help="also make a .dmg (macOS), .zip (Windows) or .tar.gz (Linux)")
     ap.add_argument("--dmg", action="store_true", help=argparse.SUPPRESS)  # old name
+    ap.add_argument("--sign", metavar="IDENTITY", default=os.environ.get("ASSETMGR_SIGN_IDENTITY"),
+                    help="sign the app (see the top of this file)")
+    ap.add_argument("--notarize", metavar="PROFILE",
+                    default=os.environ.get("ASSETMGR_NOTARY_PROFILE"),
+                    help="macOS: notarize the .dmg with this notarytool keychain profile")
+    ap.add_argument("--installer", action="store_true",
+                    help="Windows: also build an Inno Setup installer")
     ap.add_argument("--skip-smoke-test", action="store_true")
     args = ap.parse_args()
-    if args.onefile and MAC:
-        print("--onefile is for Windows and Linux. macOS always builds AssetMgr.app.",
-              file=sys.stderr)
+
+    def fail(msg: str) -> int:
+        print(f"build.py: {msg}", file=sys.stderr)
         return 2
+
+    if args.onefile and MAC:
+        return fail("--onefile is for Windows and Linux. macOS always builds AssetMgr.app.")
+    if args.sign and not (MAC or WINDOWS):
+        return fail("--sign is for macOS and Windows.")
+    if args.notarize:
+        if not MAC:
+            return fail("--notarize is for macOS.")
+        if not args.sign or args.sign == "-":
+            return fail("--notarize needs --sign with a Developer ID identity, not ad-hoc.")
+        args.package = True
+    if args.installer:
+        if not WINDOWS:
+            return fail("--installer is for Windows.")
+        if args.onefile:
+            return fail("--installer installs the folder build. Leave out --onefile.")
 
     ensure_icons()
     built, exe = build(args.onefile)
+    if args.sign and MAC:
+        signing.sign_macos_app(built, args.sign)
+    elif args.sign and WINDOWS:
+        signing.sign_windows([exe], args.sign)
     if not args.skip_smoke_test and not smoke_test(exe):
         return 1
     if not (MAC or WINDOWS) and not args.package:
         add_linux_files(built, args.onefile)
     print(f"Built {built.relative_to(ROOT)} ({size_mb(built):.0f} MB)")
+
     if args.package or args.dmg:
         out = package(built, args.onefile)
+        if MAC and args.sign:
+            signing.sign_macos_file(out, args.sign)
+        if args.notarize:
+            signing.notarize(out, args.notarize)
         print(f"Built {out.relative_to(ROOT)} ({size_mb(out):.0f} MB)")
+    if args.installer:
+        setup = build_installer(built)
+        if args.sign:
+            signing.sign_windows([setup], args.sign)
+        print(f"Built {setup.relative_to(ROOT)} ({size_mb(setup):.0f} MB)")
+    if MAC and args.sign and args.sign != "-":
+        print("Gatekeeper check:")
+        signing.gatekeeper_check(built)
     return 0
 
 

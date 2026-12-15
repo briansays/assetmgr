@@ -342,6 +342,14 @@ class AssetTreeModel(QAbstractItemModel):
         self._detach(uid, index)
         self._record(("detach", uid, index, copy.deepcopy(att)))
 
+    def replace_attachment(self, uid: str, index: int, att: Attachment) -> None:
+        """Swap attachment ``index`` for ``att`` (new content, or embed a linked file)."""
+        old = self._db.items[uid].attachments[index]
+        self._detach(uid, index)
+        self._record(("detach", uid, index, copy.deepcopy(old)))
+        self._attach(uid, index, att)
+        self._record(("attach", uid, index, copy.deepcopy(att)))
+
     def rename_attachment(self, uid: str, index: int, name: str) -> None:
         old = self._db.items[uid].attachments[index].name
         if name and name != old:

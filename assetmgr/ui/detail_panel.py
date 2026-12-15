@@ -1,15 +1,21 @@
 """Side panel showing every field of the selected item, its notes and attachments.
 
+With several items selected, the panel edits them together: a field shows the
+shared value, or is empty with a "mixed values" hint, and a change applies to
+every selected item as one undo step.  Attachments are per item, so the
+attachment box is hidden then.
+
 All edits go through the main window's undoable ``do(text, fn)``.
 """
 
 from __future__ import annotations
 
+import sys
 import tempfile
 from pathlib import Path
 from typing import Any, Callable
 
-from PySide6.QtCore import QDate, Qt, QUrl, Signal
+from PySide6.QtCore import QDate, QFileSystemWatcher, QObject, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QDoubleValidator, QFontDatabase
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -25,6 +31,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QListWidget,
     QListWidgetItem,
+    QMenu,
     QMessageBox,
     QPlainTextEdit,
     QScrollArea,
@@ -41,6 +48,8 @@ from .tree_model import AssetTreeModel
 
 LARGE_ATTACHMENT = 10 * 1024 * 1024
 _EMPTY_DATE = QDate(1900, 1, 1)
+MIXED = "(mixed values)"
+MIXED_HINT = "(mixed values: type to set all)"
 _session_dir: Path | None = None
 
 
@@ -69,10 +78,62 @@ class _NotesEdit(QPlainTextEdit):
         super().keyPressEvent(e)
 
 
-class _AttachmentList(QListWidget):
-    """List that accepts files dragged in from Finder / Explorer."""
+class OpenedCopies(QObject):
+    """Watches the temporary copies of embedded attachments opened in other apps.
 
-    filesDropped = Signal(list)
+    When the user saves a copy in the other app, ``saved(path)`` fires (once,
+    after a short pause, because editors often write a file in several steps).
+    """
+
+    saved = Signal(str)
+
+    def __init__(self, parent: QObject | None = None) -> None:
+        super().__init__(parent)
+        self.copies: dict[str, tuple[str, str]] = {}  # path -> (item uid, sha256 of content)
+        self._watcher = QFileSystemWatcher(self)
+        self._watcher.fileChanged.connect(self._changed)
+        self._pending: set[str] = set()
+        self._timer = QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.setInterval(400)
+        self._timer.timeout.connect(self._flush)
+
+    def watch(self, path: str, uid: str, sha: str) -> None:
+        self.copies[path] = (uid, sha)
+        if path not in self._watcher.files():
+            self._watcher.addPath(path)
+
+    def clear(self) -> None:
+        if self._watcher.files():
+            self._watcher.removePaths(self._watcher.files())
+        self.copies.clear()
+        self._pending.clear()
+
+    def _changed(self, path: str) -> None:
+        # Many editors save by writing a new file and renaming it over the old
+        # one, which ends the watch: watch the new file again.
+        if path not in self._watcher.files() and Path(path).exists():
+            self._watcher.addPath(path)
+        if path in self.copies:
+            self._pending.add(path)
+            self._timer.start()
+
+    def _flush(self) -> None:
+        for path in sorted(self._pending):
+            if path not in self._watcher.files() and Path(path).exists():
+                self._watcher.addPath(path)
+            self.saved.emit(path)
+        self._pending.clear()
+
+
+class _AttachmentList(QListWidget):
+    """List that accepts files dragged in from Finder / Explorer.
+
+    Holding Alt (Option on macOS) while dropping links the files instead of
+    embedding them.
+    """
+
+    filesDropped = Signal(list, bool)  # paths, link
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -98,17 +159,24 @@ class _AttachmentList(QListWidget):
         files = self._files(e)
         if files:
             e.acceptProposedAction()
-            self.filesDropped.emit(files)
+            link = bool(e.modifiers() & Qt.KeyboardModifier.AltModifier)
+            self.filesDropped.emit(files, link)
 
 
 class DetailPanel(QWidget):
+    message = Signal(str)  # for the status bar
+
     def __init__(self, model: AssetTreeModel, do: Callable[[str, Callable[[], Any]], Any],
                  parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.model = model
         self._do = do
-        self.uid: str | None = None
+        self.uid: str | None = None        # the item, when exactly one is shown
+        self.uids: list[str] = []          # every item shown (one or more)
         self._fields: dict[str, QWidget] = {}
+        # What each field showed when loaded. A field commits only if the user
+        # changed it, so leaving a "mixed" field never overwrites values.
+        self._shown: dict[str, Any] = {}
         self._loading = False
 
         # --- placeholder page
@@ -144,16 +212,30 @@ class DetailPanel(QWidget):
         self.att_list.filesDropped.connect(self.attach_files)
         self.att_list.currentRowChanged.connect(self._show_preview)
         self.att_list.itemDoubleClicked.connect(lambda _: self.open_attachment())
-        self.att_hint = QLabel("Drop files here or use Add.")
+        alt = "Option" if sys.platform == "darwin" else "Alt"
+        self.att_hint = QLabel(f"Drop files here or use Add. Hold {alt} while dropping "
+                               "to link to the files instead of storing copies.")
+        self.att_hint.setWordWrap(True)
         self.att_hint.setEnabled(False)
-        self.btn_add = self._tool("paperclip", "Add files…", self.add_attachments)
-        self.btn_open = self._tool("external-link", "Open a copy in its default app",
-                                   self.open_attachment)
+        self.btn_add = self._tool("paperclip", "Embed files: store copies in the database",
+                                  self.add_attachments)
+        add_menu = QMenu(self.btn_add)
+        add_menu.addAction("Embed Files…", self.add_attachments).setToolTip(
+            "Store copies of the files inside the database")
+        add_menu.addAction("Link to Files…", lambda: self.add_attachments(link=True)).setToolTip(
+            "Store only where the files are. The files stay where they are.")
+        add_menu.setToolTipsVisible(True)
+        self.btn_add.setMenu(add_menu)
+        self.btn_add.setPopupMode(QToolButton.ToolButtonPopupMode.MenuButtonPopup)
+        self.btn_open = self._tool("external-link", "Open", self.open_attachment)
         self.btn_save = self._tool("download", "Save as…", self.save_attachment)
         self.btn_rename = self._tool("pencil", "Rename…", self.rename_attachment)
+        self.btn_embed = self._tool("package", "Embed a copy: store the linked file's current "
+                                    "content in the database", self.embed_attachment)
         self.btn_remove = self._tool("x", "Remove", self.remove_attachment)
         row = QHBoxLayout()
-        for b in (self.btn_add, self.btn_open, self.btn_save, self.btn_rename, self.btn_remove):
+        for b in (self.btn_add, self.btn_open, self.btn_save, self.btn_rename, self.btn_embed,
+                  self.btn_remove):
             row.addWidget(b)
         row.addStretch(1)
         self.preview = QPlainTextEdit()
@@ -194,6 +276,9 @@ class DetailPanel(QWidget):
         model.attachmentsChanged.connect(self._attachments_changed)
         model.modelReset.connect(self._rebuild_fields)
         model.rowsRemoved.connect(lambda *_: self._check_exists())
+        model.databaseReplaced.connect(self._database_replaced)
+        self.opened = OpenedCopies(self)
+        self.opened.saved.connect(self._copy_saved)
         self._rebuild_fields()
         self.show_items([])
 
@@ -212,26 +297,32 @@ class DetailPanel(QWidget):
                 b.setIcon(theme.icon(name))
 
     # ------------------------------------------------------------ selection
+    @property
+    def multi(self) -> bool:
+        return len(self.uids) > 1
+
     def show_items(self, uids: list[str]) -> None:
-        if len(uids) == 1 and uids[0] in self.model.db.items:
-            self.uid = uids[0]
+        self.uids = [u for u in uids if u in self.model.db.items]
+        self.uid = self.uids[0] if len(self.uids) == 1 else None
+        if self.uids:
             self.stack.setCurrentIndex(1)
             self._load()
         else:
-            self.uid = None
-            self.placeholder.setText(
-                f"{len(uids)} items selected." if uids else "Select an item to see its details.")
+            self.placeholder.setText("Select an item to see its details.")
             self.stack.setCurrentIndex(0)
 
     def _check_exists(self) -> None:
-        if self.uid is not None and self.uid not in self.model.db.items:
-            self.show_items([])
+        alive = [u for u in self.uids if u in self.model.db.items]
+        if alive != self.uids:
+            self.show_items(alive)
 
     def _model_changed(self, top_left, bottom_right, roles=()) -> None:
-        if self.uid is None:
+        if not self.uids:
             return
         u = self.model.uid_for(top_left)
-        if u == self.uid or (u and self.model.db.is_ancestor(u, self.uid)):
+        if not u:
+            return
+        if u in self.uids or (self.uid and self.model.db.is_ancestor(u, self.uid)):
             self._load(keep_focus=True)
 
     def _attachments_changed(self, uid: str) -> None:
@@ -259,7 +350,7 @@ class DetailPanel(QWidget):
                 self.notes_layout.addWidget(w)
             else:
                 self.form.addRow(label + ":", w)
-        if self.uid is not None:
+        if self.uids:
             self._load()
 
     def _make_field(self, col: ColumnDef) -> QWidget:
@@ -272,7 +363,7 @@ class DetailPanel(QWidget):
             w = _NotesEdit()
             w.setMinimumHeight(110)
             w.setPlaceholderText("Ctrl+Enter or click away to save")
-            w.committed.connect(lambda k=key, e=w: self._commit(k, e.toPlainText()))
+            w.committed.connect(lambda k=key, e=w: self._commit_if_changed(k, e.toPlainText()))
             return w
         if col.type is ColumnType.DATE:
             w = QDateEdit()
@@ -282,23 +373,28 @@ class DetailPanel(QWidget):
             w.setSpecialValueText(" ")
             w.editingFinished.connect(lambda k=key, e=w: self._commit_date(k, e))
             w.calendarWidget().clicked.connect(lambda _d, k=key, e=w: self._commit_date(k, e))
+            w.dateChanged.connect(lambda _d, e=w: e.setSpecialValueText(" ")
+                                  if e.specialValueText() != " " and not self._loading else None)
             return w
         if col.type is ColumnType.CHOICE:
             w = SuggestComboBox(lambda k=key: self._suggestions(k))
             w.refresh_suggestions()
-            w.activated.connect(lambda _i, k=key, e=w: self._commit(k, e.currentText()))
-            w.lineEdit().editingFinished.connect(lambda k=key, e=w: self._commit(k, e.currentText()))
+            w.activated.connect(lambda _i, k=key, e=w: self._commit_if_changed(k, e.currentText()))
+            w.lineEdit().editingFinished.connect(
+                lambda k=key, e=w: self._commit_if_changed(k, e.currentText()))
             return w
         if col.type is ColumnType.BOOL:
             w = QCheckBox()
-            w.clicked.connect(lambda checked, k=key: self._commit(k, checked))
+            # A mixed Yes/No field is partly checked; the first click makes it checked.
+            w.clicked.connect(lambda _c, k=key, e=w: self._commit(
+                k, e.checkState() != Qt.CheckState.Unchecked))
             return w
         if col.type is ColumnType.NUMBER:
             w = QLineEdit()
             w.setValidator(QDoubleValidator(w))
         else:
             w = SuggestLineEdit(lambda k=key: self._suggestions(k))
-        w.editingFinished.connect(lambda k=key, e=w: self._commit(k, e.text()))
+        w.editingFinished.connect(lambda k=key, e=w: self._commit_if_changed(k, e.text()))
         return w
 
     def _suggestions(self, key: str) -> list[str]:
@@ -306,13 +402,20 @@ class DetailPanel(QWidget):
 
     def _commit_date(self, key: str, editor: QDateEdit) -> None:
         d = editor.date()
-        self._commit(key, None if d == _EMPTY_DATE else d.toString("yyyy-MM-dd"))
+        self._commit_if_changed(key, None if d == _EMPTY_DATE else d.toString("yyyy-MM-dd"))
+
+    def _commit_if_changed(self, key: str, raw: Any) -> None:
+        """Commit only what the user changed: tabbing through a field is not an edit."""
+        if self._loading or raw == self._shown.get(key):
+            return
+        self._commit(key, raw)
 
     def _commit(self, key: str, raw: Any) -> None:
-        if self._loading or self.uid is None or self.uid not in self.model.db.items:
+        if self._loading:
             return
+        targets = [u for u in self.uids if u in self.model.db.items]
         col = self.model.db.column(key)
-        if col is None:
+        if not targets or col is None:
             return
         try:
             value = col.coerce(raw)
@@ -321,69 +424,120 @@ class DetailPanel(QWidget):
                                 f"“{raw}” is not a valid {col.type.value} for {col.label}.")
             self._load()
             return
-        uid = self.uid
-        if self.model.db.items[uid].values.get(key) == value:
+        items = self.model.db.items
+        changed = [u for u in targets if items[u].values.get(key) != value]
+        if not changed:
+            self._load(keep_focus=True)  # e.g. a mixed checkbox: show the real state
             return
-        self._do(f"Edit {col.label}", lambda: self.model.set_value(uid, key, value))
+        text = f"Edit {col.label}"
+        if len(targets) > 1:
+            text += f" ({len(targets)} Items)"
+        self._do(text, lambda: [self.model.set_value(u, key, value) for u in changed])
 
     def _load(self, keep_focus: bool = False) -> None:
         db = self.model.db
-        item = db.items.get(self.uid) if self.uid else None
-        if item is None:
+        items = [db.items[u] for u in self.uids if u in db.items]
+        if not items:
             return
         self._loading = True
         try:
-            desc = item.values.get("description") or "(no description)"
-            self.title.setText(desc)
-            path = []
-            p = item.parent
-            while p is not None:
-                path.append(db.items[p].values.get("description") or p)
-                p = db.items[p].parent
-            sub = [item.uid]
-            if item.values.get("item_type"):
-                sub.append(str(item.values["item_type"]))
-            sub.append("in " + " › ".join(reversed(path)) if path else "top level")
-            n = db.child_count(item.uid)
-            if n:
-                sub.append(f"{n} sub-item{'s' if n != 1 else ''}")
-            self.subtitle.setText("  ·  ".join(sub))
-            badges = []
-            if item.hidden:
-                badges.append("Hidden")
-            elif db.is_effectively_hidden(item.uid):
-                badges.append("Hidden (inside a hidden item)")
-            st = db.expiry_status(item)
-            if st is ExpiryStatus.EXPIRED:
-                badges.append("<span style='color:#dc2626'>Expired</span>")
-            elif st is ExpiryStatus.SOON:
-                badges.append("<span style='color:#d97706'>Expiring soon</span>")
-            self.badges.setText("  ·  ".join(badges))
-            self.badges.setVisible(bool(badges))
-
+            if len(items) == 1:
+                self._load_header(items[0])
+            else:
+                self._load_multi_header(items)
             focus = self.focusWidget() if keep_focus else None
             for key, w in self._fields.items():
                 if focus is not None and (w is focus or w.isAncestorOf(focus)):
                     continue  # do not overwrite what the user is typing
                 col = db.column(key)
-                value = db.get_value(item, key)
-                if isinstance(w, QLabel):
-                    w.setText(str(value))
-                elif isinstance(w, QPlainTextEdit):
-                    if w.toPlainText() != (value or ""):
-                        w.setPlainText("" if value is None else str(value))
-                elif isinstance(w, QDateEdit):
-                    d = QDate.fromString(value, "yyyy-MM-dd") if value else QDate()
-                    w.setDate(d if d.isValid() else _EMPTY_DATE)
-                elif isinstance(w, QComboBox):
-                    w.setCurrentText("" if value is None else str(value))
-                elif isinstance(w, QCheckBox):
-                    w.setChecked(bool(value))
-                elif isinstance(w, QLineEdit):
-                    w.setText(col.format(value) if col else "")
+                values = [db.get_value(it, key) for it in items]
+                mixed = any(v != values[0] for v in values[1:])
+                self._show_value(key, w, col, None if mixed else values[0], mixed, len(items))
         finally:
             self._loading = False
-        self._load_attachments()
+        self.att_box.setVisible(len(items) == 1)
+        if len(items) == 1:
+            self._load_attachments()
+
+    def _load_header(self, item) -> None:
+        db = self.model.db
+        desc = item.values.get("description") or "(no description)"
+        self.title.setText(desc)
+        path = []
+        p = item.parent
+        while p is not None:
+            path.append(db.items[p].values.get("description") or p)
+            p = db.items[p].parent
+        sub = [item.uid]
+        if item.values.get("item_type"):
+            sub.append(str(item.values["item_type"]))
+        sub.append("in " + " › ".join(reversed(path)) if path else "top level")
+        n = db.child_count(item.uid)
+        if n:
+            sub.append(f"{n} sub-item{'s' if n != 1 else ''}")
+        self.subtitle.setText("  ·  ".join(sub))
+        badges = []
+        if item.hidden:
+            badges.append("Hidden")
+        elif db.is_effectively_hidden(item.uid):
+            badges.append("Hidden (inside a hidden item)")
+        st = db.expiry_status(item)
+        if st is ExpiryStatus.EXPIRED:
+            badges.append("<span style='color:#dc2626'>Expired</span>")
+        elif st is ExpiryStatus.SOON:
+            badges.append("<span style='color:#d97706'>Expiring soon</span>")
+        self.badges.setText("  ·  ".join(badges))
+        self.badges.setVisible(bool(badges))
+
+    def _load_multi_header(self, items) -> None:
+        db = self.model.db
+        n = len(items)
+        self.title.setText(f"{n} items selected")
+        self.subtitle.setText(f"A change here applies to all {n} items. "
+                              f"Fields that differ show “{MIXED}”.")
+        badges = []
+        hidden = sum(1 for it in items if db.is_effectively_hidden(it.uid))
+        expired = sum(1 for it in items if db.expiry_status(it) is ExpiryStatus.EXPIRED)
+        soon = sum(1 for it in items if db.expiry_status(it) is ExpiryStatus.SOON)
+        if hidden:
+            badges.append(f"{hidden} hidden")
+        if expired:
+            badges.append(f"<span style='color:#dc2626'>{expired} expired</span>")
+        if soon:
+            badges.append(f"<span style='color:#d97706'>{soon} expiring soon</span>")
+        self.badges.setText("  ·  ".join(badges))
+        self.badges.setVisible(bool(badges))
+
+    def _show_value(self, key: str, w: QWidget, col: ColumnDef | None, value: Any,
+                    mixed: bool, count: int) -> None:
+        """Put ``value`` (or the mixed-values state) into field ``w``."""
+        if isinstance(w, QLabel):  # UID
+            w.setText(f"({count} items)" if count > 1 else str(value))
+            return
+        if isinstance(w, QCheckBox):
+            w.setTristate(mixed)
+            w.setCheckState(Qt.CheckState.PartiallyChecked if mixed else
+                            Qt.CheckState.Checked if value else Qt.CheckState.Unchecked)
+            w.setToolTip(MIXED if mixed else "")
+            return
+        if isinstance(w, QDateEdit):
+            d = QDate.fromString(value, "yyyy-MM-dd") if value else QDate()
+            w.setSpecialValueText(MIXED if mixed else " ")  # shown at the empty date
+            w.setDate(d if d.isValid() else _EMPTY_DATE)
+            self._shown[key] = value if not mixed else None
+            return
+        text = "" if value is None or mixed else (col.format(value) if col else str(value))
+        if isinstance(w, QPlainTextEdit):
+            w.setPlaceholderText(MIXED_HINT if mixed else "Ctrl+Enter or click away to save")
+            if w.toPlainText() != text:
+                w.setPlainText(text)
+        elif isinstance(w, QComboBox):
+            w.setCurrentText(text)
+            w.lineEdit().setPlaceholderText(MIXED_HINT if mixed else "")
+        elif isinstance(w, QLineEdit):
+            w.setText(text)
+            w.setPlaceholderText(MIXED_HINT if mixed else "")
+        self._shown[key] = text
 
     # ----------------------------------------------------------- attachments
     def _attachments(self) -> list[Attachment]:
@@ -395,9 +549,17 @@ class DetailPanel(QWidget):
         row = self.att_list.currentRow()
         self.att_list.clear()
         for a in self._attachments():
-            it = QListWidgetItem(theme.icon("paperclip"), f"{a.name}    {format_size(a.size)}")
-            it.setToolTip(f"{a.name}\n{format_size(a.size)}, added {a.added or 'unknown'}\n"
-                          f"SHA-256 {a.sha256[:16]}…")
+            if not a.exists:
+                it = QListWidgetItem(theme.icon("file-warning"), f"{a.name}    (missing)")
+                it.setToolTip(f"{a.name}\nLinked file not found:\n{a.link}")
+            elif a.is_link:
+                it = QListWidgetItem(theme.icon("link"), f"{a.name}    {format_size(a.size)}")
+                it.setToolTip(f"{a.name}\nLinked file: {a.link}\n{format_size(a.size)}, "
+                              f"linked {a.added or 'unknown'}")
+            else:
+                it = QListWidgetItem(theme.icon("paperclip"), f"{a.name}    {format_size(a.size)}")
+                it.setToolTip(f"{a.name}\nStored in the database\n{format_size(a.size)}, "
+                              f"added {a.added or 'unknown'}\nSHA-256 {a.sha256[:16]}…")
             self.att_list.addItem(it)
         n = self.att_list.count()
         self.att_box.setTitle(f"Attachments ({n})" if n else "Attachments")
@@ -415,42 +577,59 @@ class DetailPanel(QWidget):
         sel = self._selected_attachment()
         for b in (self.btn_open, self.btn_save, self.btn_rename, self.btn_remove):
             b.setEnabled(sel is not None)
-        if sel is None:
+        a = sel[1] if sel else None
+        self.btn_embed.setVisible(a is not None and a.is_link)
+        self.btn_embed.setEnabled(a is not None and a.is_link and a.exists)
+        if a is not None:
+            self.btn_open.setEnabled(a.exists)
+            self.btn_save.setEnabled(a.exists)
+            self.btn_open.setToolTip("Open the linked file" if a.is_link else
+                                     "Open a copy. Changes you save there are stored "
+                                     "back into the database.")
+        if a is None:
             self.preview.clear()
             return
-        text = sel[1].text(limit=1_000_000)
+        if not a.exists:
+            self.preview.setPlainText(f"(The linked file is missing:\n{a.link})")
+            return
+        text = a.text(limit=1_000_000)
         if text is None:
             self.preview.setPlainText(
-                f"({format_size(sel[1].size)}; not shown here: binary or too large to preview."
+                f"({format_size(a.size)}; not shown here: binary or too large to preview."
                 " Use Open or Save As.)")
         else:
             self.preview.setPlainText(text)
 
-    def add_attachments(self) -> None:
+    def add_attachments(self, link: bool = False) -> None:
         if self.uid is None:
             return
-        files, _ = QFileDialog.getOpenFileNames(self, "Attach Files")
+        files, _ = QFileDialog.getOpenFileNames(
+            self, "Link to Files" if link else "Embed Files")
         if files:
-            self.attach_files(files)
+            self.attach_files(files, link)
 
-    def attach_files(self, files: list[str]) -> None:
+    def attach_files(self, files: list[str], link: bool = False) -> None:
         if self.uid is None:
             return
-        big = [f for f in files if Path(f).stat().st_size > LARGE_ATTACHMENT]
-        if big and QMessageBox.question(
-                self, "Large Files",
-                f"{len(big)} file(s) are over {format_size(LARGE_ATTACHMENT)}. Attachments are "
-                "stored inside the database file, which will grow by that much. Attach anyway?"
-        ) != QMessageBox.StandardButton.Yes:
-            return
+        if not link:
+            big = [f for f in files if Path(f).stat().st_size > LARGE_ATTACHMENT]
+            if big and QMessageBox.question(
+                    self, "Large Files",
+                    f"{len(big)} file(s) are over {format_size(LARGE_ATTACHMENT)}. Embedded "
+                    "files are stored inside the database file, which will grow by that much. "
+                    "Embed anyway? (To keep the database small, choose No, then use "
+                    "Add → Link to Files.)"
+            ) != QMessageBox.StandardButton.Yes:
+                return
         try:
-            atts = [Attachment.from_file(f) for f in files]
+            atts = [Attachment.from_file(f, link=link) for f in files]
         except OSError as e:
             QMessageBox.critical(self, "Attach", f"Could not read file:\n{e}")
             return
         uid = self.uid
         n = len(atts)
-        self._do(f"Attach {n} File{'s' if n != 1 else ''}",
+        verb = "Link" if link else "Attach"
+        self._do(f"{verb} {n} File{'s' if n != 1 else ''}",
                  lambda: [self.model.add_attachment(uid, a) for a in atts])
         self.att_list.setCurrentRow(self.att_list.count() - 1)
 
@@ -458,11 +637,50 @@ class DetailPanel(QWidget):
         sel = self._selected_attachment()
         if sel is None:
             return
-        folder = _open_dir() / sel[1].sha256[:12]
+        a = sel[1]
+        if a.is_link:
+            if not a.exists:
+                QMessageBox.warning(self, "Open Attachment", f"The linked file is missing:\n{a.link}")
+                return
+            QDesktopServices.openUrl(QUrl.fromLocalFile(a.link))
+            return
+        sha = a.sha256
+        folder = _open_dir() / sha[:12]
         folder.mkdir(parents=True, exist_ok=True)
-        target = folder / Path(sel[1].name).name
-        target.write_bytes(sel[1].data)
+        target = folder / Path(a.name).name
+        target.write_bytes(a.data)
+        self.opened.watch(str(target), self.uid, sha)
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(target)))
+
+    def _copy_saved(self, path: str) -> None:
+        """A copy opened with Open was saved in another app: store its new content."""
+        uid, old_sha = self.opened.copies.get(path, (None, ""))
+        item = self.model.db.items.get(uid) if uid else None
+        try:
+            data = Path(path).read_bytes()
+        except OSError:
+            return
+        if item is None:
+            return
+        new = Attachment(name="", data=data)
+        if new.sha256 == old_sha:
+            return  # touched but not changed
+        index = next((i for i, a in enumerate(item.attachments)
+                      if not a.is_link and a.sha256 == old_sha), None)
+        if index is None:
+            self.message.emit(f"Not saved: the attachment for {Path(path).name} was removed "
+                              "or changed in AssetMgr.")
+            return
+        old = item.attachments[index]
+        new.name, new.added = old.name, old.added
+        self._do(f"Update Attachment “{old.name}”",
+                 lambda: self.model.replace_attachment(uid, index, new))
+        self.opened.watch(path, uid, new.sha256)
+        self.message.emit(f"Saved changes to “{old.name}” into the database. "
+                          "Undo reverts them.")
+
+    def _database_replaced(self) -> None:
+        self.opened.clear()
 
     def save_attachment(self) -> None:
         sel = self._selected_attachment()
@@ -472,9 +690,24 @@ class DetailPanel(QWidget):
                                             str(Path.home() / sel[1].name))
         if fn:
             try:
-                Path(fn).write_bytes(sel[1].data)
+                Path(fn).write_bytes(sel[1].read())
             except OSError as e:
                 QMessageBox.critical(self, "Save Attachment", str(e))
+
+    def embed_attachment(self) -> None:
+        """Replace a link with a copy of the file stored in the database."""
+        sel = self._selected_attachment()
+        if sel is None or not sel[1].is_link:
+            return
+        i, a = sel
+        try:
+            data = a.read()
+        except OSError as e:
+            QMessageBox.critical(self, "Embed Attachment", f"Could not read the file:\n{e}")
+            return
+        uid = self.uid
+        new = Attachment(name=a.name, data=data, added=a.added)
+        self._do(f"Embed “{a.name}”", lambda: self.model.replace_attachment(uid, i, new))
 
     def rename_attachment(self) -> None:
         sel = self._selected_attachment()
@@ -490,8 +723,10 @@ class DetailPanel(QWidget):
         sel = self._selected_attachment()
         if sel is None:
             return
+        a = sel[1]
+        extra = " The file itself stays where it is." if a.is_link else ""
         if QMessageBox.question(self, "Remove Attachment",
-                                f"Remove “{sel[1].name}” from this item?") \
+                                f"Remove “{a.name}” from this item?{extra}") \
                 != QMessageBox.StandardButton.Yes:
             return
         uid, i = self.uid, sel[0]

@@ -171,45 +171,89 @@ def slugify(label: str) -> str:
 
 @dataclass
 class Attachment:
-    """A file stored inside the database (e.g. a device's configuration file)."""
+    """A file attached to an item.
+
+    An *embedded* attachment keeps the file's bytes in ``data``, inside the
+    database, so the database stays one portable file.  A *linked* attachment
+    stores only the file's path in ``link``; the file stays where it is, and
+    reading the attachment reads that file.
+    """
 
     name: str
-    data: bytes
+    data: bytes = b""
     added: str = ""  # ISO timestamp
+    link: str | None = None  # absolute path, for a linked attachment
+
+    @property
+    def is_link(self) -> bool:
+        return self.link is not None
+
+    @property
+    def exists(self) -> bool:
+        """False for a linked file that is no longer there."""
+        return not self.is_link or Path(self.link).is_file()
+
+    def read(self) -> bytes:
+        """The file's bytes. Raises OSError if a linked file cannot be read."""
+        return Path(self.link).read_bytes() if self.is_link else self.data
 
     @property
     def size(self) -> int:
-        return len(self.data)
+        if not self.is_link:
+            return len(self.data)
+        try:
+            return Path(self.link).stat().st_size
+        except OSError:
+            return 0
 
     @property
     def sha256(self) -> str:
-        return hashlib.sha256(self.data).hexdigest()
+        try:
+            return hashlib.sha256(self.read()).hexdigest()
+        except OSError:
+            return ""
 
     def text(self, limit: int = 2_000_000) -> str | None:
-        """The content as text, or None if it looks binary or is too large."""
-        if self.size > limit or b"\x00" in self.data[:8192]:
+        """The content as text, or None if it looks binary, is too large or is missing."""
+        if self.size > limit:
             return None
         try:
-            return self.data.decode("utf-8")
+            data = self.read()
+        except OSError:
+            return None
+        if b"\x00" in data[:8192]:
+            return None
+        try:
+            return data.decode("utf-8")
         except UnicodeDecodeError:
             return None
 
     @classmethod
-    def from_file(cls, path: str | os.PathLike[str]) -> "Attachment":
+    def from_file(cls, path: str | os.PathLike[str], link: bool = False) -> "Attachment":
+        """Embed the file's bytes or, with ``link=True``, link to the file."""
         p = Path(path)
-        return cls(name=p.name, data=p.read_bytes(),
-                   added=dt.datetime.now().replace(microsecond=0).isoformat())
+        added = dt.datetime.now().replace(microsecond=0).isoformat()
+        if link:
+            if not p.is_file():
+                raise FileNotFoundError(f"No such file: {p}")
+            return cls(name=p.name, added=added, link=str(p.resolve()))
+        return cls(name=p.name, data=p.read_bytes(), added=added)
 
     def to_dict(self) -> dict[str, Any]:
+        if self.is_link:
+            return {"name": self.name, "added": self.added, "link": self.link}
         return {"name": self.name, "added": self.added, "size": self.size,
                 "sha256": self.sha256, "data": base64.b64encode(self.data).decode("ascii")}
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> "Attachment":
+        name, added = str(d.get("name", "attachment")), str(d.get("added", ""))
+        if d.get("link"):
+            return cls(name=name, added=added, link=str(d["link"]))
         data = base64.b64decode(d.get("data", ""))
         if d.get("sha256") and hashlib.sha256(data).hexdigest() != d["sha256"]:
             raise DatabaseError(f"attachment {d.get('name')!r} is corrupted (checksum mismatch)")
-        return cls(name=str(d.get("name", "attachment")), data=data, added=str(d.get("added", "")))
+        return cls(name=name, data=data, added=added)
 
 
 def format_size(n: int) -> str:

@@ -163,7 +163,8 @@ def test_detail_panel_notes_and_multiselect(win):
     assert ix.data() == "first line …"                      # one line in the table
     assert "second line" in ix.data(Qt.ItemDataRole.ToolTipRole)
     w._select_many([n1, uid(w, "node-2")])
-    assert w.details.uid is None and "2 items" in w.details.placeholder.text()
+    assert w.details.uid is None and w.details.multi
+    assert w.details.title.text() == "2 items selected"
 
 
 def test_multiline_cell_editor(win):
@@ -267,3 +268,247 @@ def test_import_through_window_is_one_undo_step(win, tmp_path, monkeypatch):
     after = w.model.db.to_dict()
     before.pop("next_uid"), after.pop("next_uid")
     assert after == before
+
+
+# ------------------------------------------------------- multi-item editing
+def _multi(w, names, extra_cols=True):
+    db = w.model.db
+    if extra_cols and db.column("ok") is None:
+        w._do("Add", lambda: w.model.change_columns(lambda: [
+            db.add_column(ColumnDef("ok", "OK", ColumnType.BOOL)),
+            db.add_column(ColumnDef("due", "Due", ColumnType.DATE))]))
+    uids = [uid(w, n) for n in names]
+    w._select_many(uids)
+    assert w.details.uids == uids
+    return uids
+
+
+def test_multi_edit_shows_shared_and_mixed_values(win):
+    w = win
+    a, b = uid(w, "node-10"), uid(w, "node-2")
+    w._do("v", lambda: [w.model.set_value(u, "vendor", "Dell") for u in (a, b)])
+    _multi(w, ["node-10", "node-2"])
+    f = w.details._fields
+    assert w.details.title.text() == "2 items selected"
+    assert not w.details.att_box.isVisible() or w.details.att_box.isHidden()
+    assert f["vendor"].text() == "Dell"                       # shared
+    assert f["cost"].text() == "" and "mixed" in f["cost"].placeholderText()  # 5 vs 300
+    assert f["uid"].text() == "(2 items)"
+    assert f["ok"].checkState() == Qt.CheckState.Unchecked    # both unset: shared
+    w._do("ok", lambda: w.model.set_value(a, "ok", True))
+    assert f["ok"].checkState() == Qt.CheckState.PartiallyChecked
+    assert f["due"].specialValueText() == " "                 # both empty: shared
+    w._do("due", lambda: w.model.set_value(a, "due", "2027-01-01"))
+    assert f["due"].specialValueText() == "(mixed values)"
+
+
+def test_multi_edit_applies_to_all_as_one_undo_step(win):
+    w = win
+    uids = _multi(w, ["node-10", "node-2", "node-1"])
+    field = w.details._fields["location"]
+    field.setText("Bldg 2")
+    field.editingFinished.emit()
+    db = w.model.db
+    assert [db.items[u].values.get("location") for u in uids] == ["Bldg 2"] * 3
+    assert w.undo_stack.undoText() == "Edit Location (3 Items)"
+    w.undo_stack.undo()
+    assert [db.items[u].values.get("location") for u in uids] == [None] * 3
+    w.undo_stack.redo()
+    assert [db.items[u].values.get("location") for u in uids] == ["Bldg 2"] * 3
+
+
+def test_leaving_a_mixed_field_unchanged_writes_nothing(win):
+    w = win
+    uids = _multi(w, ["node-10", "node-2"])
+    before = w.undo_stack.count()
+    for key in ("cost", "description", "notes", "status", "due"):
+        fld = w.details._fields[key]
+        if hasattr(fld, "editingFinished"):
+            fld.editingFinished.emit()
+        if key == "notes":
+            fld.committed.emit()
+        if key == "status":
+            fld.lineEdit().editingFinished.emit()
+    assert w.undo_stack.count() == before
+    assert [w.model.db.items[u].values.get("cost") for u in uids] == [5, 300]
+
+
+def test_multi_edit_checkbox_date_choice_and_notes(win):
+    w = win
+    uids = _multi(w, ["node-10", "node-2"])
+    db, f = w.model.db, w.details._fields
+    w._do("ok", lambda: w.model.set_value(uids[0], "ok", True))
+    assert f["ok"].checkState() == Qt.CheckState.PartiallyChecked
+    f["ok"].click()                      # partly checked -> checked for all
+    assert [db.items[u].values.get("ok") for u in uids] == [True, True]
+    assert f["ok"].checkState() == Qt.CheckState.Checked and not f["ok"].isTristate()
+    f["ok"].click()
+    assert [db.items[u].values.get("ok") for u in uids] == [False, False]
+
+    from PySide6.QtCore import QDate
+    f["due"].setDate(QDate(2027, 6, 30))
+    f["due"].editingFinished.emit()
+    assert [db.items[u].values.get("due") for u in uids] == ["2027-06-30"] * 2
+
+    f["status"].setCurrentText("Retired")
+    f["status"].lineEdit().editingFinished.emit()
+    assert [db.items[u].values.get("status") for u in uids] == ["Retired"] * 2
+
+    f["notes"].setPlainText("line 1\nline 2")
+    f["notes"].committed.emit()
+    assert [db.items[u].values.get("notes") for u in uids] == ["line 1\nline 2"] * 2
+    assert w.undo_stack.undoText() == "Edit Notes (2 Items)"
+
+
+def test_multi_edit_bad_number_changes_nothing(win, monkeypatch):
+    w = win
+    warned = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: warned.append(a))
+    uids = _multi(w, ["node-10", "node-2"])
+    f = w.details._fields["cost"]
+    f.setValidator(None)
+    f.setText("lots")
+    f.editingFinished.emit()
+    assert warned and [w.model.db.items[u].values.get("cost") for u in uids] == [5, 300]
+
+
+def test_multi_selection_follows_deletes_and_back_to_single(win):
+    w = win
+    a, b = _multi(w, ["node-10", "node-2"])
+    w._do("Delete", lambda: w.model.remove_item(b))
+    assert w.details.uids == [a] and w.details.uid == a and not w.details.multi
+    assert w.details.title.text() == "node-10"
+    assert w.details.att_box.isVisibleTo(w.details)
+
+
+# ------------------------------------------------- linked attachments, write-back
+def test_linked_attachment_round_trip(tmp_path):
+    f = tmp_path / "running-config.txt"
+    f.write_text("hostname a\n")
+    db = Database()
+    u = db.add_item(values={"description": "sw"}).uid
+    db.add_attachment(u, Attachment.from_file(f, link=True))
+    a = db.items[u].attachments[0]
+    assert a.is_link and a.data == b"" and a.size == 11 and a.text() == "hostname a\n"
+    path = tmp_path / "db.amdb"
+    db.save(path)
+    raw = path.read_text()
+    assert '"link"' in raw and "aG9zdG5hbWU" not in raw   # path stored, not the content
+    b = Database.load(path).items[u].attachments[0]
+    assert b.link == str(f.resolve()) and b.read() == b"hostname a\n"
+    f.write_text("hostname b\n")                           # edits show through
+    assert b.text() == "hostname b\n"
+    f.unlink()
+    assert not b.exists and b.size == 0 and b.text() is None and b.sha256 == ""
+    assert Database.load(path).items[u].attachments[0].link  # a missing file still loads
+
+
+def test_link_open_embed_and_remove(win, tmp_path, monkeypatch):
+    from PySide6.QtGui import QDesktopServices
+    opened = []
+    monkeypatch.setattr(QDesktopServices, "openUrl", lambda url: opened.append(url.toLocalFile()))
+    w = win
+    f = tmp_path / "notes.cfg"
+    f.write_text("v1\n")
+    u = uid(w, "node-2")
+    w._select(w.model.index_for(u))
+    p = w.details
+    p.attach_files([str(f)], link=True)
+    a = w.model.db.items[u].attachments[0]
+    assert a.is_link and w.undo_stack.undoText() == "Link 1 File"
+    assert "(missing)" not in p.att_list.item(0).text() and p.preview.toPlainText() == "v1\n"
+    assert p.btn_embed.isVisibleTo(p) and p.btn_embed.isEnabled()
+
+    p.open_attachment()
+    assert opened == [str(f.resolve())]         # the real file, not a copy
+
+    p.embed_attachment()
+    b = w.model.db.items[u].attachments[0]
+    assert not b.is_link and b.data == b"v1\n" and b.name == "notes.cfg"
+    assert not p.btn_embed.isVisibleTo(p)
+    w.undo_stack.undo()
+    assert w.model.db.items[u].attachments[0].is_link
+
+    f.unlink()
+    p._load_attachments()
+    assert "(missing)" in p.att_list.item(0).text()
+    assert not p.btn_open.isEnabled() and not p.btn_embed.isEnabled()
+    p.remove_attachment()
+    assert w.model.db.items[u].attachments == []
+
+
+def test_alt_drop_links_instead_of_embedding(win, tmp_path):
+    from PySide6.QtCore import QMimeData, QPointF, QUrl
+    from PySide6.QtGui import QDropEvent
+    w = win
+    f = tmp_path / "x.txt"
+    f.write_text("x")
+    u = uid(w, "Alpha")
+    w._select(w.model.index_for(u))
+    lst = w.details.att_list
+    for mods, expect_link in ((Qt.KeyboardModifier.NoModifier, False),
+                              (Qt.KeyboardModifier.AltModifier, True)):
+        md = QMimeData()
+        md.setUrls([QUrl.fromLocalFile(str(f))])
+        ev = QDropEvent(QPointF(5, 5), Qt.DropAction.CopyAction, md,
+                        Qt.MouseButton.LeftButton, mods)
+        lst.dropEvent(ev)
+        assert w.model.db.items[u].attachments[-1].is_link is expect_link
+
+
+def _wait_for(app, cond, ms=5000):
+    import time
+    end = time.monotonic() + ms / 1000
+    while time.monotonic() < end:
+        app.processEvents()
+        if cond():
+            return True
+        time.sleep(0.02)
+    return False
+
+
+def test_saving_an_opened_copy_updates_the_attachment(win, app, monkeypatch):
+    from PySide6.QtGui import QDesktopServices
+    opened = []
+    monkeypatch.setattr(QDesktopServices, "openUrl", lambda url: opened.append(url.toLocalFile()))
+    w = win
+    u = uid(w, "node-10")
+    w._do("att", lambda: w.model.add_attachment(u, Attachment("cfg.txt", b"old\n")))
+    w._select(w.model.index_for(u))
+    w.details.open_attachment()
+    copy_path = opened[0]
+    from pathlib import Path
+    assert Path(copy_path).read_bytes() == b"old\n"
+
+    # The other app saves the copy by writing a new file and renaming it over the old one.
+    tmp = Path(copy_path + ".swp")
+    tmp.write_bytes(b"new\n")
+    import os
+    os.replace(tmp, copy_path)
+    assert _wait_for(app, lambda: w.model.db.items[u].attachments[0].data == b"new\n")
+    att = w.model.db.items[u].attachments[0]
+    assert att.name == "cfg.txt" and w.undo_stack.undoText() == "Update Attachment “cfg.txt”"
+    assert "Saved changes" in w.statusBar().currentMessage()
+
+    # A second save is picked up too (the watch survived the rename).
+    Path(copy_path).write_bytes(b"newer\n")
+    assert _wait_for(app, lambda: w.model.db.items[u].attachments[0].data == b"newer\n")
+    w.undo_stack.undo()
+    assert w.model.db.items[u].attachments[0].data == b"new\n"
+
+
+def test_saved_copy_of_a_removed_attachment_changes_nothing(win, app, monkeypatch):
+    from pathlib import Path
+    from PySide6.QtGui import QDesktopServices
+    opened = []
+    monkeypatch.setattr(QDesktopServices, "openUrl", lambda url: opened.append(url.toLocalFile()))
+    w = win
+    u = uid(w, "node-1")
+    w._do("att", lambda: w.model.add_attachment(u, Attachment("a.txt", b"1")))
+    w._select(w.model.index_for(u))
+    w.details.open_attachment()
+    w._do("rm", lambda: w.model.remove_attachment(u, 0))
+    count = w.undo_stack.count()
+    Path(opened[0]).write_bytes(b"2")
+    assert _wait_for(app, lambda: "Not saved" in w.statusBar().currentMessage())
+    assert w.undo_stack.count() == count and w.model.db.items[u].attachments == []

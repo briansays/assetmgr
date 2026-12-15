@@ -68,6 +68,16 @@ Asset → Show Details Panel (⌘I) opens the detail panel. It shows the selecte
 
 You can undo an edit in the detail panel, the same as any other edit.
 
+#### Edit many items at the same time
+
+Select two or more items. The detail panel then edits all of them together.
+
+- If all the selected items have the same value in a field, the field shows that value.
+- If the values are different, the field is empty and shows "(mixed values)". A mixed Yes/No field is partly checked.
+- When you change a field, AssetMgr sets that value on all the selected items. The change is one undo step, for example "Edit Vendor (5 Items)".
+- A field changes only if you change it. If you move through a mixed field without typing, AssetMgr keeps the different values.
+- The panel does not show attachments when you select more than one item.
+
 ### Multi-line text columns
 
 Notes is a multi-line column by default. To make any other text column multi-line, select "Multi-line text" for it in Manage Columns.
@@ -80,17 +90,35 @@ Notes is a multi-line column by default. To make any other text column multi-lin
 
 ### Attachments
 
-You can attach files to any item, for example a switch's startup-config.
+You can attach files to any item, for example a switch's startup-config. There are two kinds of attachment:
 
-- To attach a file, click the paperclip button. You can also drag files from Finder to the attachment list.
-- You can open a copy of a file in its default app, save it with Save As, rename it or remove it.
+- An **embedded** file is a copy stored **inside** the `.amdb` file. The database stays one portable file.
+  - AssetMgr encodes each file as base64 and stores a SHA-256 checksum. It checks the checksum when it loads the database.
+  - AssetMgr asks you before it embeds a file larger than 10 MB.
+- A **linked** file stays where it is. The database stores only the file's path, so it stays small.
+  - Open opens the real file. AssetMgr always shows the current content of the file.
+  - If someone moves or deletes the file, the list shows "(missing)". Open, Save As and Embed a copy are then not available.
+  - If you send the database to another person, they cannot open the linked files, unless they have the same files at the same paths.
+
+To attach files:
+
+- Click the paperclip button to embed files. To link files, click the arrow next to the paperclip button, then select **Link to Files…**.
+- You can also drag files from Finder or Explorer to the attachment list. This embeds the files. To link them, hold Option (macOS) or Alt (Windows, Linux) while you drop them.
+
+The buttons above the attachment list:
+
+- **Open:** for a linked file, this opens the file. For an embedded file, this opens a temporary copy in its default app. When you save the copy in that app, AssetMgr stores the changes in the database. This is an undoable step, for example "Update Attachment “startup-config”". The status bar shows a message.
+- **Save As:** saves a copy of the file.
+- **Rename:** changes the name that AssetMgr shows. It does not rename a linked file on disk.
+- **Embed a copy:** for a linked file only. This stores the file's current content in the database and removes the link.
+- **Remove:** removes the attachment from the item. A linked file itself stays on disk.
+
+Other details:
+
 - The panel shows a preview of text files.
-- AssetMgr stores the files **inside** the `.amdb` file, so a database stays one portable file.
-  - It encodes each file as base64 and stores a SHA-256 checksum. It checks the checksum when it loads the file.
-  - AssetMgr asks you before it attaches a file larger than 10 MB.
-- When you open an attachment, AssetMgr opens a temporary copy. It does not save changes to that copy back into the database. To change an attachment, use Save As, edit the file, then attach it again.
 - The tree shows "· N files" for an item with attachments.
 - Exports list the file names in an *Attachments* column. They do not include the file contents.
+- If you remove an embedded attachment while its copy is open, AssetMgr does not store later changes to the copy. The status bar shows "Not saved".
 
 ### Sorting
 
@@ -253,15 +281,47 @@ A one-file build is easier to copy, but it starts more slowly. Each time it star
 
 - The app registers the `.amdb` file type. To open a database, double-click it or drop it on the Dock icon.
 - If the theme is *System*, the app follows macOS light and dark mode.
-- The macOS build has only an ad-hoc signature. On other Macs, Gatekeeper blocks the app until one of these occurs:
-  - The user right-clicks the app and selects Open.
-  - You sign the app with a Developer ID and notarize it (`codesign` and `xcrun notarytool`).
+- Without `--sign`, the build has only an ad-hoc signature. On other Macs, Gatekeeper blocks the app until the user right-clicks the app and selects Open.
+
+To hand out the app, sign and notarize it. You need an Apple Developer ID.
+
+1. Store your notarization credentials in the keychain one time:
+
+   ```bash
+   xcrun notarytool store-credentials assetmgr-notary --apple-id <your Apple ID> --team-id <your team ID>
+   ```
+
+2. Build, sign and notarize:
+
+   ```bash
+   .venv/bin/python packaging/build.py --sign "Developer ID Application: <Name> (<TEAMID>)" --notarize assetmgr-notary
+   ```
+
+The build script then does these steps:
+
+1. It signs every binary in the app, from the inside out, with the hardened runtime and `packaging/macos/entitlements.plist`.
+2. It verifies the signature and runs the smoke test.
+3. It makes the .dmg, signs it, sends it to Apple for notarization, and staples the ticket to it.
+4. It asks Gatekeeper to check the app.
+
+You can also set `ASSETMGR_SIGN_IDENTITY` and `ASSETMGR_NOTARY_PROFILE` instead of the two options. To test signing without a Developer ID, use `--sign -`. This makes an ad-hoc signature with the hardened runtime, which works only on your Mac.
 
 ### Windows
 
 - The .exe has the AssetMgr icon. Its Properties → Details tab shows the product name and version.
-- The build has no signature. Windows SmartScreen can show a warning the first time a user starts it. To prevent the warning, sign the .exe with a code-signing certificate (`signtool`).
-- The build does not register the `.amdb` file type. To open a database, start AssetMgr and use File → Open. You can also drop the `.amdb` file on `AssetMgr.exe`.
+- `--installer` also makes an installer, `dist/AssetMgr-<version>-windows-<arch>-setup.exe`. It needs [Inno Setup](https://jrsoftware.org/isinfo.php) 6.3 or later. The installer script is `packaging/windows/AssetMgr.iss`. The installer:
+  - installs AssetMgr for the current user or for all users (the user selects)
+  - adds a Start menu shortcut, and a desktop shortcut if the user selects it
+  - registers the `.amdb` file type, so a double-click on a database opens it in AssetMgr
+  - adds an uninstaller in Settings → Apps
+- Without an installer, the build does not register the `.amdb` file type. To open a database, start AssetMgr and use File → Open. You can also drop the `.amdb` file on `AssetMgr.exe`.
+- Without `--sign`, the build has no signature. Windows SmartScreen can show a warning the first time a user starts it or the installer. To prevent the warning, sign with a code-signing certificate:
+
+  ```bat
+  .venv\Scripts\python packaging\build.py --installer --sign "<certificate subject name>"
+  ```
+
+  The build script signs `AssetMgr.exe` and the installer with `signtool` from the Windows SDK. Use `--sign auto` to let `signtool` select the certificate.
 
 ### Linux
 
@@ -319,19 +379,20 @@ assetmgr/ui/delegate.py       cell editors for each type, sub-item count paintin
 assetmgr/ui/columns_dialog.py Manage Columns dialog
 assetmgr/ui/main_window.py    main window: menus, toolbar, actions
 assetmgr/ui/autocomplete.py   column-value suggestions for editors
-assetmgr/ui/detail_panel.py   details dock: fields, notes, attachments
+assetmgr/ui/detail_panel.py   details dock: fields, multi-item edit, notes, attachments
 assetmgr/ui/import_dialog.py  column mapping and preview for imports
 assetmgr/ui/theme.py          palettes, fonts, accent/expiry colors, themed SVG icons
 assetmgr/ui/settings.py       AppSettings: user preferences saved with QSettings
 assetmgr/ui/preferences.py    Preferences window
 assetmgr/resources/icons/     Lucide SVGs + LICENSE-lucide.txt
-packaging/                    PyInstaller spec, build script, icon generator
+packaging/                    PyInstaller spec, build script, signing, icon generator
+packaging/windows/            Inno Setup installer script
+packaging/macos/              hardened-runtime entitlements
+packaging/linux/              install.sh and icon for the Linux menu
 ```
 
 ## Next ideas
 
-- Edit a field for many selected items at the same time, in the detail panel.
-- Add an option to link attachments to files on disk, instead of storing them in the database.
-- Write changes in an opened attachment back into the database.
-- Make a signed and notarized macOS build.
-- Make a Windows installer.
+- Test the Windows build and installer on a real Windows system, for example with a GitHub Actions workflow.
+- Edit cells of many selected rows directly in the table, as well as in the detail panel.
+- Store linked attachment paths relative to the database file, so that a folder with the database and its files can move.

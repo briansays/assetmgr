@@ -104,6 +104,7 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(self.view)
 
         self.details = DetailPanel(self.model, self._do, self)
+        self.details.message.connect(lambda m: self.statusBar().showMessage(m, 8000))
         self.details_dock = QDockWidget("Details", self)
         self.details_dock.setObjectName("details_dock")
         self.details_dock.setWidget(self.details)
