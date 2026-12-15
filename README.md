@@ -2,6 +2,8 @@
 
 AssetMgr is a desktop app for Python 3.10 or later. It uses PySide6 (Qt) for the interface and openpyxl for Excel export.
 
+<img width="3644" height="2370" alt="CleanShot 2026-12-14 at 11 59 46 PM@2x" src="https://github.com/user-attachments/assets/06ca5c59-73f0-4241-9223-0ca797130908" />
+
 ## Run
 
 ```bash
